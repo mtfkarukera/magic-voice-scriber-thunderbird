@@ -32,15 +32,15 @@ const CONFIG_DEFAUT = {
   geminiApiKey: "",
   geminiModel: "gemini-3.5-transcribe-live",
 
-  // 2. Paramètres Mistral AI (Voxtral 1 passe REST & Realtime)
+  // 2. Paramètres Mistral AI (Voxtral 3 — Haute fidélité)
   mistralApiKey: "",
-  mistralModel: "voxtral-mini-latest",
+  mistralModel: "voxtral-small-transcribe-latest",
 
   // 2 bis. Paramètres Tiers Cloud compatibles (conservation rétro-compatible)
   openaiPreset: "mistral",
   sttBaseUrl: "https://api.mistral.ai",
   sttApiKey: "",
-  sttModel: "voxtral-mini-latest",
+  sttModel: "voxtral-small-transcribe-latest",
   llmBaseUrl: "https://api.mistral.ai",
   llmApiKey: "",
   llmModel: "mistral-small-latest",

@@ -85,6 +85,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Section 1B : Mistral AI
   const sectionMistral = document.getElementById("section-mistral");
   const inputMistralKey = document.getElementById("mistral-api-key");
+  const selectMistralModel = document.getElementById("mistral-model");
   const btnToggleMistralKey = document.getElementById("btn-toggle-mistral-key");
 
   // Section 1C : Modèle Local
@@ -110,7 +111,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     geminiApiKey: "",
     geminiModel: "gemini-3.5-transcribe-live",
     mistralApiKey: "",
-    mistralModel: "voxtral-mini-latest",
+    mistralModel: "voxtral-small-transcribe-latest",
     localSttUrl: "http://localhost:8000",
     localSttModel: "whisper-1",
     caretGemEnabled: false,
@@ -146,7 +147,9 @@ document.addEventListener("DOMContentLoaded", async () => {
       geminiApiKey: inputGeminiKey.value.trim(),
       geminiModel: selectGeminiModel.value,
       mistralApiKey: inputMistralKey ? inputMistralKey.value.trim() : "",
-      mistralModel: "voxtral-mini-latest",
+      mistralModel: selectMistralModel
+        ? (globalThis.MVSProviders ? globalThis.MVSProviders.normaliserModeleMistral(selectMistralModel.value) : selectMistralModel.value)
+        : "voxtral-small-transcribe-latest",
       localSttUrl: inputLocalSttUrl.value.trim() || "http://localhost:8000",
       localSttModel: inputLocalSttModel.value.trim() || "whisper-1",
       caretGemEnabled: switchCaretGem ? switchCaretGem.checked : false,
@@ -235,6 +238,12 @@ document.addEventListener("DOMContentLoaded", async () => {
     selectGeminiModel.value = cfg.geminiModel || "gemini-3.5-transcribe-live";
 
     if (inputMistralKey) inputMistralKey.value = cfg.mistralApiKey || "";
+    if (selectMistralModel) {
+      const modeleNormalise = globalThis.MVSProviders
+        ? globalThis.MVSProviders.normaliserModeleMistral(cfg.mistralModel)
+        : (cfg.mistralModel || "voxtral-small-transcribe-latest");
+      selectMistralModel.value = modeleNormalise;
+    }
 
     inputLocalSttUrl.value = cfg.localSttUrl;
     inputLocalSttModel.value = cfg.localSttModel;

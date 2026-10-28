@@ -20,16 +20,16 @@ flowchart TD
         Providers["mvs-providers.js\n(MVSProviders)"]
     end
 
-    subgraph AIProviders["Moteurs d'IA (Cloud ou Localhost)"]
-        Gemini["1. Google Gemini API\n• gemini-3.5-transcribe (REST)\n• gemini-3.5-transcribe-live (WebSocket Bidi SMART)"]
-        OpenAI["2. Hub OpenAI-Compatible\n• STT : /v1/audio/transcriptions (Whisper/Groq)\n• LLM : /v1/chat/completions (Mistral/OpenAI/Groq)"]
-        Local["3. Hub 100% Local Souverain\n• STT : localhost:8000 (Whisper.cpp / Speaches)\n• LLM : localhost:11434 (Ollama / LM Studio)"]
+    subgraph AIProviders["Moteurs d'IA (Trio BYOK 1-Passe)"]
+        Gemini["1. Google Gemini API (Par défaut & Recommandé)\n• gemini-3.5-transcribe (REST)\n• gemini-3.5-transcribe-live (WebSocket SMART)"]
+        Mistral["2. Mistral AI (Voxtral 3)\n• voxtral-small-transcribe-latest (SOTA ~24B)\n• voxtral-mini-transcribe-latest (Rapide ~4B)"]
+        Local["3. Modèle 100% Local Souverain\n• STT : localhost:8000 (Whisper.cpp / Faster-Whisper)"]
     end
 
     CaretPill <-->|"startAudioSession / keepAliveAudioSession\nstopAndTranscribeSession"| BG
     BG --> Providers
     Providers --> Gemini
-    Providers --> OpenAI
+    Providers --> Mistral
     Providers --> Local
     CaretPill -->|"Insertion au curseur sans perte de focus\n(execCommand insertText / Range)"| Editor
 ```
@@ -100,14 +100,16 @@ stateDiagram-v2
   - Envoie le message initial `setup` avec `model: "models/gemini-3.5-transcribe-live"`, `responseModalities: ["TEXT"]` et `inputAudioTranscription: { mode: "SMART" }` (sans prompt).
   - Diffuse des tranches audio PCM 16 kHz (`audio/pcm;rate=16000`) et affiche les fragments transcrits en temps réel sans jamais détruire le texte intermédiaire.
 
-### 4.2 Pipeline 2 : OpenAI / Tiers Cloud (Mistral, Groq, OpenAI)
-1. **Étape STT** : Requête `POST` en `multipart/form-data` vers `/v1/audio/transcriptions` (OpenAI `whisper-1` ou Groq `whisper-large-v3-turbo`).
-2. **Étape LLM (Nettoyage Rambler)** : Requête `POST` JSON vers `/v1/chat/completions` avec un prompt système strict adapté au mode sélectionné (`natural`, `pro`, `bullets`) et `temperature: 0.2`.
+### 4.2 Pipeline 2 : Mistral AI (Génération Voxtral 3 en 1-Passe REST)
+1. **Requête Multipart** : Requête `POST` vers `https://api.mistral.ai/v1/audio/transcriptions` avec en-tête `Authorization: Bearer <API_KEY>`.
+2. **Choix du Modèle** :
+   - `voxtral-small-transcribe-latest` : Modèle SOTA ~24B haute précision multilingue, ponctuation et respect du jargon (\$0.0040/min, recommandé par défaut).
+   - `voxtral-mini-transcribe-latest` : Modèle ~4B ultra-léger et rapide pour les dictées courtes (\$0.0035/min).
+3. **Traitement 1-Passe sans LLM Secondaire** : Nettoyage sémantique natif éliminant tics de langage et répétitions sans second appel vers `/v1/chat/completions`.
 
-### 4.3 Pipeline 3 : Modèle Local Souverain (Ollama / LM Studio + Whisper Local)
+### 4.3 Pipeline 3 : Modèle Local Souverain (Whisper Local)
 1. **Étape STT Locale** : Requête `POST` vers `http://localhost:8000/v1/audio/transcriptions` (compatible `faster-whisper-server`, `speaches`, `whisper.cpp`).
-2. **Étape LLM Locale** : Requête `POST` vers `http://localhost:11434/v1/chat/completions` (Ollama) ou `http://localhost:1234/v1/chat/completions` (LM Studio).
-- Toutes les requêtes HTTP transitent par `background.js` afin de s'affranchir des restrictions CORS du navigateur.
+2. **Confidentialité Hors-Ligne** : L'audio ne quitte jamais la machine locale de l'utilisateur.
 
 ---
 

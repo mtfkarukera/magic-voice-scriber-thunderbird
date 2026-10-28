@@ -18,7 +18,7 @@
 - ⚡ **Dictée Fluide en 1 Passe Native (< 250 ms)** : Vos hésitations (« euh », « ben »), faux départs et répétitions sont gommés naturellement dès la transcription par le modèle (Gemini SMART, Mistral Voxtral ou Whisper local), sans latence ni reformulation artificielle.
 - 🔌 **Architecture Multi-Moteurs Ouverte (Trio Champion BYOK & Souveraineté Locale)** :
   1. **Google Gemini (Par défaut — Recommandé)** : Supporte `gemini-3.5-transcribe` (Push-to-Talk REST) et `gemini-3.5-transcribe-live` (Streaming temps réel WebSocket) avec le mode natif `SMART`.
-  2. **Mistral AI (Natif Voxtral)** : Modèle 1 passe `voxtral-mini-latest` pour une transcription ultra-rapide et souveraine.
+  2. **Mistral AI (Natif Voxtral 3)** : Choix entre **Voxtral Small Transcribe 3** (~24B, haute précision par défaut) et **Voxtral Mini Transcribe 3** (~4B, ultra-rapide).
   3. **100 % Local & Hors-Ligne** : Connectez directement votre serveur Whisper local (`whisper.cpp` / `faster-whisper-server` sur `:8000`) pour une confidentialité absolue.
 - 🌍 **Multilingue Natif (6 langues)** : Interface intégralement traduite en Français, Anglais, Espagnol, Portugais, Allemand et Vietnamien.
 

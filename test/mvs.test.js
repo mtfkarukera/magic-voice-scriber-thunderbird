@@ -128,6 +128,25 @@ describe("1. MVSProviders — Utilitaires & Modes de Voix", () => {
       "Bonjour Fred, voici les documents."
     );
   });
+
+  it("normalise correctement les identifiants de modèles Mistral Voxtral 3", () => {
+    assert.equal(
+      MVSProviders.normaliserModeleMistral("voxtral-small-transcribe-latest"),
+      "voxtral-small-transcribe-latest"
+    );
+    assert.equal(
+      MVSProviders.normaliserModeleMistral("voxtral-mini-transcribe-latest"),
+      "voxtral-mini-transcribe-latest"
+    );
+    // Rétro-compatibilité et repli automatique sur Small SOTA
+    assert.equal(
+      MVSProviders.normaliserModeleMistral("voxtral-mini-latest"),
+      "voxtral-small-transcribe-latest"
+    );
+    assert.equal(MVSProviders.normaliserModeleMistral(""), "voxtral-small-transcribe-latest");
+    assert.equal(MVSProviders.normaliserModeleMistral(undefined), "voxtral-small-transcribe-latest");
+    assert.equal(MVSProviders.normaliserModeleMistral("modele-inconnu"), "voxtral-small-transcribe-latest");
+  });
 });
 
 describe("2. MVSProviders — Pipelines Gemini, OpenAI/Mistral & Local (Mock Fetch)", () => {
@@ -377,10 +396,11 @@ describe("2. MVSProviders — Pipelines Gemini, OpenAI/Mistral & Local (Mock Fet
     }
   });
 
-  it("exécute le pipeline Mistral Voxtral en 1 passe REST native (FournisseurMistral)", async () => {
+  it("exécute le pipeline Mistral Voxtral 3 (session realtime et transcription REST avec sélection de modèle)", async () => {
     const fetchOriginal = globalThis.fetch;
+    let dernierModelEnvoye = "";
 
-    globalThis.fetch = async (url) => {
+    globalThis.fetch = async (url, options) => {
       if (url.includes("/client/sessions")) {
         return {
           ok: true,
@@ -394,6 +414,9 @@ describe("2. MVSProviders — Pipelines Gemini, OpenAI/Mistral & Local (Mock Fet
         };
       }
       if (url.includes("/v1/audio/transcriptions")) {
+        if (options && options.body && typeof options.body.get === "function") {
+          dernierModelEnvoye = options.body.get("model");
+        }
         return {
           ok: true,
           status: 200,
@@ -415,7 +438,8 @@ describe("2. MVSProviders — Pipelines Gemini, OpenAI/Mistral & Local (Mock Fet
       assert.ok(wsUrl.includes("wss://api.mistral.ai/v1/audio/transcriptions/realtime"));
       assert.ok(wsUrl.includes("client_secret=rt_test_token_123"));
 
-      const res = await MVSProviders.transcrire(
+      // 1. Transcription REST par défaut (Voxtral Small SOTA)
+      const resDefaut = await MVSProviders.transcrire(
         {
           provider: "mistral",
           mistralApiKey: "CLE_MISTRAL"
@@ -424,8 +448,35 @@ describe("2. MVSProviders — Pipelines Gemini, OpenAI/Mistral & Local (Mock Fet
         "audio/wav",
         "natural"
       );
-      assert.equal(res.success, true);
-      assert.equal(res.text, "Bonjour, ceci est une dictée Mistral Voxtral.");
+      assert.equal(resDefaut.success, true);
+      assert.equal(resDefaut.text, "Bonjour, ceci est une dictée Mistral Voxtral.");
+      assert.equal(dernierModelEnvoye, "voxtral-small-transcribe-latest");
+
+      // 2. Transcription REST avec option rapide Mini
+      await MVSProviders.transcrire(
+        {
+          provider: "mistral",
+          mistralApiKey: "CLE_MISTRAL",
+          mistralModel: "voxtral-mini-transcribe-latest"
+        },
+        "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=",
+        "audio/wav",
+        "natural"
+      );
+      assert.equal(dernierModelEnvoye, "voxtral-mini-transcribe-latest");
+
+      // 3. Rétro-compatibilité avec ancien modèle voxtral-mini-latest
+      await MVSProviders.transcrire(
+        {
+          provider: "mistral",
+          mistralApiKey: "CLE_MISTRAL",
+          mistralModel: "voxtral-mini-latest"
+        },
+        "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=",
+        "audio/wav",
+        "natural"
+      );
+      assert.equal(dernierModelEnvoye, "voxtral-small-transcribe-latest");
     } finally {
       globalThis.fetch = fetchOriginal;
     }
@@ -579,7 +630,7 @@ describe("4. Sécurité DOM, CSP & Garde-fou DEBUG (Règles 11, 12, 14)", () => 
     assert.equal(hosts.includes("https://generativelanguage.googleapis.com/*"), true, "Gemini doit figurer dans host_permissions");
     assert.equal(hosts.includes("https://api.mistral.ai/*"), true, "Mistral doit figurer dans host_permissions");
     assert.equal(hosts.includes("http://localhost/*"), true, "Localhost doit figurer dans host_permissions");
-    assert.equal(manifest.version, "1.4.3", "La version du manifest doit être 1.4.3");
+    assert.equal(manifest.version, "1.4.4", "La version du manifest doit être 1.4.4");
   });
 
   it("gère caretGemEnabled dans background.js et compose-injected.js", () => {

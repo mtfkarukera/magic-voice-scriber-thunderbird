@@ -3,6 +3,19 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [1.4.4] - 2026-10-28
+
+### Intégration Mistral Voxtral 3 & Sélecteur de Modèles REST 1-Passe
+- **Mise à Niveau Génération Mistral Voxtral 3** : Remplacement du modèle unique `voxtral-mini-latest` par la génération Voxtral 3 en 1-passe REST sur `POST https://api.mistral.ai/v1/audio/transcriptions`.
+- **Sélecteur de Modèles Voxtral 3 (Options & Assistant Onboarding)** :
+  - **Voxtral Small Transcribe 3 (`voxtral-small-transcribe-latest`)** : Modèle SOTA ~24B de référence, précision textuelle maximale, ponctuation rigoureuse et gestion fine des noms propres (\$0.0040/min, recommandé par défaut).
+  - **Voxtral Mini Transcribe 3 (`voxtral-mini-transcribe-latest`)** : Modèle ~4B ultra-léger et rapide pour les dictées brèves (\$0.0035/min).
+- **Rétro-Compatibilité & Migration Transparente** : Fonction utilitaire `normaliserModeleMistral` assurant la migration automatique des configurations existantes vers le modèle SOTA recommandé `voxtral-small-transcribe-latest`.
+- **Internationalisation Complète** : Traduction des libellés et aides dans les 6 langues officielles (`en`, `fr`, `es`, `pt`, `de`, `vi`) avec parité stricte à 100 %.
+- **Suite de Tests Unitaires Validée** : Validation de `test/mvs.test.js` avec 25/25 tests passants.
+
+---
+
 ## [1.4.3] - 2026-10-18
 
 ### Correction Bug & Respect Strict du Switch Goutte Vocale au Repos
