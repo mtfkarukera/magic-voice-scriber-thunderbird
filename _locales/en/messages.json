@@ -107,6 +107,10 @@
     "message": "Show / Hide API key",
     "description": "Tooltip for eye icon button"
   },
+  "btnToggleVisibility": {
+    "message": "Show / Hide API key",
+    "description": "Accessible label for API key visibility toggle button"
+  },
   "cmdCopied": {
     "message": "Command copied ✓",
     "description": "Notification copie commande bash"
@@ -116,7 +120,7 @@
     "description": "Short label for compose toolbar button"
   },
   "composeActionTitle": {
-    "message": "PC: Alt+Shift+S • Mac: ⌘⇧S or ⌥⇧S",
+    "message": "PC: Alt+Shift+S • Mac: ⌃⇧S",
     "description": "Compose toolbar button tooltip"
   },
   "demoBadgeAutocorrect": {
@@ -203,13 +207,21 @@
     "message": "Magic Voice Scriber",
     "description": "Extension name"
   },
+  "externalLinkNotice": {
+    "message": "(opens in a new tab)",
+    "description": "Screen reader notice for links opening in a new tab"
+  },
   "geminiModelBatch": {
-    "message": "gemini-3.5-transcribe — Full recording (Push-to-Talk via REST)",
+    "message": "gemini-transcribe-1 — Full recording (Push-to-Talk via REST)",
     "description": "Option 1 in Gemini model dropdown"
   },
   "geminiModelLive": {
-    "message": "gemini-3.5-transcribe-live — Words displayed as you speak (WebSocket)",
+    "message": "gemini-transcribe-live-1 — Words displayed as you speak (WebSocket)",
     "description": "Option 2 in Gemini model dropdown"
+  },
+  "geminiVocabCounterLimit": {
+    "message": "Limit reached: only the first 1,000 unique terms will be saved and sent to Gemini.",
+    "description": "Warning when custom vocabulary exceeds 1,000 unique terms"
   },
   "helpCaretGemEnabled": {
     "message": "By default, the extension is stealthy and only appears upon keyboard shortcut.",
@@ -218,6 +230,10 @@
   "helpGeminiApiKey": {
     "message": "Get a free API key at aistudio.google.com",
     "description": "Helper text for Gemini key"
+  },
+  "helpGeminiCustomVocab": {
+    "message": "Add up to 1,000 proper nouns, acronyms, or domain terms to improve recognition accuracy with Gemini Transcribe 1.",
+    "description": "Help text for Gemini custom vocabulary"
   },
   "helpGeminiGet": {
     "message": "Get your free API key in 30 seconds on ",
@@ -228,7 +244,7 @@
     "description": "Helper text for Gemini models"
   },
   "helpLocalMode": {
-    "message": "Make sure your local Whisper server (e.g. faster-whisper on :8000) and LLM are running.",
+    "message": "Make sure your local Whisper server (e.g. faster-whisper on :8000) is running. Direct 1-pass transcription by default.",
     "description": "Local mode help"
   },
   "helpMistralKey": {
@@ -244,11 +260,11 @@
     "description": "Tip for 2-step pipeline"
   },
   "helpProviderGemini": {
-    "message": "Uses Google's native Gemini 3.5 Transcribe models in SMART mode (single-pass disfluency removal, self-correction, and formatting).",
+    "message": "Uses Google's native Gemini Transcribe 1 models in SMART mode (single-pass disfluency removal, self-correction, and formatting).",
     "description": "Help text for Gemini provider"
   },
   "helpProviderLocal": {
-    "message": "100% offline and sovereign processing on your computer via a local Whisper server and Ollama or LM Studio.",
+    "message": "100% offline and sovereign 1-pass transcription on your computer via a local Whisper server.",
     "description": "Help text for Local provider"
   },
   "helpProviderMistral": {
@@ -274,6 +290,10 @@
   "labelGeminiApiKey": {
     "message": "Google AI Studio API Key",
     "description": "Label for Gemini API key"
+  },
+  "labelGeminiCustomVocab": {
+    "message": "Custom vocabulary (optional):",
+    "description": "Label for Gemini custom vocabulary textarea"
   },
   "labelGeminiModel": {
     "message": "Gemini Transcription Model",
@@ -435,6 +455,10 @@
     "message": "AIzaSy...",
     "description": "Placeholder for Gemini API key"
   },
+  "placeholderGeminiCustomVocab": {
+    "message": "One term per line or comma-separated (e.g., Kubernetes, BigQuery, Acme Corp)",
+    "description": "Placeholder for Gemini custom vocabulary textarea"
+  },
   "placeholderLocalApiKey": {
     "message": "Leave empty if no key is required",
     "description": "Placeholder for optional local key"
@@ -492,7 +516,7 @@
     "description": "Option label for Gemini"
   },
   "providerOptionLocal": {
-    "message": "100% Local Model (Ollama, LM Studio, Local Whisper)",
+    "message": "100% Local Model (Local Whisper)",
     "description": "Option label for Local host"
   },
   "providerOptionMistral": {
@@ -516,7 +540,7 @@
     "description": "Ready step 1 title"
   },
   "readyStep2Desc": {
-    "message": "Click the Gem or press Alt+Shift+S (Mac: ⌘⇧S). Speak freely without worrying about hesitations.",
+    "message": "Click the Gem or press Alt+Shift+S (Mac: ⌃⇧S). Speak freely without worrying about hesitations.",
     "description": "Ready step 2 desc"
   },
   "readyStep2Title": {
@@ -584,7 +608,7 @@
     "description": "SMART badge title"
   },
   "smartExplanationText": {
-    "message": "With Google Gemini 3.5, your voice is processed in a single ultra-fast pass. The SMART model automatically removes hesitations ('um', 'uh'), false starts, and repetitions without needing artificial reformulation prompts.",
+    "message": "With Google Gemini Transcribe 1, your voice is processed in a single ultra-fast pass. The SMART model automatically removes hesitations ('um', 'uh'), false starts, and repetitions without needing artificial reformulation prompts.",
     "description": "SMART explanation"
   },
   "snapAlertBody": {
@@ -611,9 +635,17 @@
     "message": "Optimal capacity reached (5 min) — Finalizing…",
     "description": "Status when 5-minute optimal limit is reached"
   },
+  "statusNoSpeech": {
+    "message": "No speech detected. Please try again.",
+    "description": "Non-blocking notice when HTTP 200 returns an empty transcription"
+  },
   "statusPaused": {
     "message": "Paused — Press Space to resume",
     "description": "Paused recording status"
+  },
+  "statusPermissionDenied": {
+    "message": "Network permission denied. Authorize access to this origin before using this provider.",
+    "description": "Error shown when host permission request is denied"
   },
   "statusPermissionRequired": {
     "message": "Network permission required — Click the provider badge",
@@ -706,5 +738,25 @@
   "step5Title": {
     "message": "5. All ready! 🎉",
     "description": "Step 5 title"
+  },
+  "stepperAriaLabel": {
+    "message": "Setup progress",
+    "description": "Accessible label for onboarding stepper navigation"
+  },
+  "statusEditingSelection": {
+    "message": "Editing selection…",
+    "description": "Short status displayed in the pill when voice editing a selected text with Google Gemini."
+  },
+  "errorSelectionTooLong": {
+    "message": "Selection too long for voice editing.",
+    "description": "Error displayed when the selected text exceeds the UTF-8 byte limit for Gemini sourceText."
+  },
+  "macShortcutUpdateNotice": {
+    "message": "New Mac shortcut: use Control + Shift + S.",
+    "description": "One-time notice displayed in the compose window after updating on macOS to inform about the new Control + Shift + S shortcut."
+  },
+  "btnDismissNotice": {
+    "message": "Got it",
+    "description": "Button label to dismiss the one-time macOS shortcut update notice."
   }
 }

@@ -9,25 +9,26 @@
 ## ✨ Fonctionnalités Principales
 
 - 🎙️ **Dictée Sémantique Style Rambler** : Suppression intelligente des bafouillements, faux départs et répétitions. Si vous dites *« Rendez-vous mardi, non pardon mercredi à 14h »*, seul *« Rendez-vous mercredi à 14h00 »* est inséré.
-- 💧 **La Goutte Vocale (Smart Voice Gem)** : Micro-déclencheur discret de 14 px suspendu sous le curseur avec icône vectorielle blanche, atténuation intelligente pendant la frappe (Ghost Mode à 20 % d'opacité) et hitbox magnétique de 28 px.
-- 🌊 **Capsule Glassmorphism & Onde Réactive** : Se déploie sur place en 1 clic avec visualisation sonore en temps réel (`AudioContext` + `AnalyserNode`), jauge de capacité optimale (5 minutes) et streaming du texte au fil de la parole.
+- 💧 **La Goutte Vocale (Smart Voice Gem)** : Micro-déclencheur discret (20–22 px visuel, zone tactile 32 × 32 px) suspendu sous le curseur avec icône micro vectorielle, Ghost Mode accessible (masqué uniquement pendant la frappe active, restauré au repos/hover/focus) et contrôle complet depuis les paramètres.
+- 🌊 **Capsule Flottante & Onde Réactive** : Se déploie sur place en 1 clic avec visualisation sonore en temps réel (`AudioContext` + `AnalyserNode`), jauge de capacité optimale (5 minutes) et streaming du texte au fil de la parole.
 - ⌨️ **Pilotage 100 % Clavier ou Souris** :
-  - `Alt+Shift+S` (ou clic sur la Goutte / le bouton de barre d'outils) : Démarre / Termine la dictée.
+  - `Alt+Shift+S` (macOS : `⌃⇧S` / `Control+Shift+S`, ou clic sur la Goutte / le bouton de barre d'outils) : Démarre / Termine la dictée.
   - `Espace` : Met en pause ou reprend l'enregistrement à tout moment pour vous laisser réfléchir sans stress.
   - `Échap` : Annule immédiatement la prise de parole sans rien insérer.
 - ⚡ **Dictée Fluide en 1 Passe Native (< 250 ms)** : Vos hésitations (« euh », « ben »), faux départs et répétitions sont gommés naturellement dès la transcription par le modèle (Gemini SMART, Mistral Voxtral ou Whisper local), sans latence ni reformulation artificielle.
 - 🔌 **Architecture Multi-Moteurs Ouverte (Trio Champion BYOK & Souveraineté Locale)** :
-  1. **Google Gemini (Par défaut — Recommandé)** : Supporte `gemini-3.5-transcribe` (Push-to-Talk REST) et `gemini-3.5-transcribe-live` (Streaming temps réel WebSocket) avec le mode natif `SMART`.
+  1. **Google Gemini (Par défaut — Recommandé)** : Supporte **`gemini-transcribe-1`** (Push-to-Talk REST) et **`gemini-transcribe-live-1`** (Streaming temps réel WebSocket) avec le mode natif `SMART` et le **Vocabulaire personnalisé** (jusqu'à 1 000 noms propres, acronymes ou termes métier).
   2. **Mistral AI (Natif Voxtral 3)** : Choix entre **Voxtral Small Transcribe 3** (~24B, haute précision par défaut) et **Voxtral Mini Transcribe 3** (~4B, ultra-rapide).
-  3. **100 % Local & Hors-Ligne** : Connectez directement votre serveur Whisper local (`whisper.cpp` / `faster-whisper-server` sur `:8000`) pour une confidentialité absolue.
+  3. **100 % Local & Hors-Ligne** : Connectez directement votre serveur Whisper local (`whisper.cpp` / `faster-whisper-server` sur `:8000`) en 1 passe (permission optionnelle demandée uniquement à la demande, sans `*://*/*`).
 - 🌍 **Multilingue Natif (6 langues)** : Interface intégralement traduite en Français, Anglais, Espagnol, Portugais, Allemand et Vietnamien.
+- ✍️ **Retouche vocale sur sélection (Google Gemini `sourceText`)** : Sélectionnez un passage de votre brouillon (jusqu'à 30 KiB en mode Live, 64 KiB en mode Enregistrement), déclenchez la dictée (`Alt+Shift+S` / `⌃⇧S`) puis formulez une commande impérative (*« Mets ce texte en deux paragraphes »*, *« Transforme en liste à puces »*, *« Rends le ton plus formel »*). Seule la sélection est transmise et remplacée proprement (`Ctrl+Z` préservé ; aucune suppression en cas de retour vide).
 
 ---
 
 ## 🚀 Installation & Démarrage Rapide
 
 ### Depuis un fichier `.xpi`
-1. Téléchargez ou compilez l'archive dans `dist/magic-voice-scriber-thunderbird-1.4.1.xpi`.
+1. Téléchargez ou compilez l'archive dans `dist/magic-voice-scriber-thunderbird-1.5.0.xpi`.
 2. Dans Thunderbird, ouvrez **Outils > Modules complémentaires et thèmes** (`Ctrl+Maj+A`).
 3. Cliquez sur la roue dentée ⚙️ > **Installer un module depuis un fichier…** et sélectionnez le fichier `.xpi`.
 
@@ -92,14 +93,16 @@ bash build.sh
 
 **Magic Voice Scriber** fonctionne à 100 % en local dans votre client Thunderbird :
 - Aucun serveur intermédiaire, aucune télémétrie, aucun suivi.
-- Vos flux audio et textes sont transmis uniquement au moteur d'IA que vous avez explicitement configuré (ou restent exclusivement sur votre machine en mode Local).
-- Consultez [PRIVACY_POLICY.md](file:///Users/mtfkarukera/Scripts/magic-voice-scriber/PRIVACY_POLICY.md) pour plus de détails.
+- Vos flux audio et textes sont transmis uniquement au moteur d'IA que vous avez explicitement configuré (déclaration `data_collection_permissions.required: ["personalCommunications"]`), ou restent exclusivement sur votre machine en mode Local (`optional_host_permissions` restreintes à `http://localhost/*` et `http://127.0.0.1/*`).
+- L'audio est purgé immédiatement dès succès ou annulation (`Échap`) ; seule une erreur réseau ou serveur le conserve temporairement en RAM pour permettre « Réessayer ».
+- La permission `clipboardWrite` sert uniquement à copier d'un clic la préférence `media.navigator.permission.disabled` ou la commande APT `.deb` Linux dans l'assistant de configuration.
+- Consultez [PRIVACY_POLICY.md](./PRIVACY_POLICY.md) pour plus de détails.
 
 ---
 
 ## 📄 Licence
 
-Distribué sous licence **Mozilla Public License 2.0 (MPL-2.0)**. Voir [LICENSE](file:///Users/mtfkarukera/Scripts/magic-voice-scriber/LICENSE).
+Distribué sous licence **Mozilla Public License 2.0 (MPL-2.0)**. Voir [LICENSE](./LICENSE).
 
 ---
-*Développé par **MTF Karukera**. Découvre toutes les solutions logicielles et outils de productivité de la suite **magic-softs** sur [magic-clipper.mtfk.fr](https://magic-clipper.mtfk.fr/).*
+*Développé par **MTF Karukera**. Découvre toutes les solutions logicielles et outils de productivité de la suite **magic-softs** sur [mtfk.fr](https://mtfk.fr/).*

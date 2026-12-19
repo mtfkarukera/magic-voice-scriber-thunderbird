@@ -107,6 +107,10 @@
     "message": "Hiện / Ẩn khóa API",
     "description": "Chú giải nút hiện/ẩn"
   },
+  "btnToggleVisibility": {
+    "message": "Hiện / Ẩn khóa API",
+    "description": "Nhãn trợ năng cho nút hiện/ẩn khóa API"
+  },
   "cmdCopied": {
     "message": "Đã sao chép lệnh ✓",
     "description": "Notification copie commande bash"
@@ -116,7 +120,7 @@
     "description": "Nhãn ngắn cho nút trên thanh công cụ soạn thảo"
   },
   "composeActionTitle": {
-    "message": "PC: Alt+Shift+S • Mac: ⌘⇧S hoặc ⌥⇧S",
+    "message": "PC: Alt+Shift+S • Mac: ⌃⇧S",
     "description": "Chú giải nút trên thanh công cụ soạn thảo"
   },
   "demoBadgeAutocorrect": {
@@ -203,13 +207,21 @@
     "message": "Magic Voice Scriber",
     "description": "Tên tiện ích mở rộng"
   },
+  "externalLinkNotice": {
+    "message": "(mở trong thẻ mới)",
+    "description": "Thông báo trình đọc màn hình cho liên kết mở trong thẻ mới"
+  },
   "geminiModelBatch": {
-    "message": "gemini-3.5-transcribe — Bản ghi đầy đủ (Push-to-Talk qua REST)",
+    "message": "gemini-transcribe-1 — Bản ghi đầy đủ (Push-to-Talk qua REST)",
     "description": "Tùy chọn 1 mô hình Gemini"
   },
   "geminiModelLive": {
-    "message": "gemini-3.5-transcribe-live — Hiển thị từng từ khi bạnพูด/nói (WebSocket)",
+    "message": "gemini-transcribe-live-1 — Hiển thị từng từ khi bạnnói (WebSocket)",
     "description": "Tùy chọn 2 mô hình Gemini"
+  },
+  "geminiVocabCounterLimit": {
+    "message": "Đã đạt giới hạn: chỉ 1.000 thuật ngữ duy nhất đầu tiên được lưu và gửi tới Gemini.",
+    "description": "Cảnh báo khi từ vựng tùy chỉnh vượt quá 1.000 thuật ngữ"
   },
   "helpCaretGemEnabled": {
     "message": "Theo mặc định, tiện ích mở rộng ở chế độ ẩn và chỉ xuất hiện khi dùng phím tắt.",
@@ -218,6 +230,10 @@
   "helpGeminiApiKey": {
     "message": "Nhận khóa miễn phí tại aistudio.google.com",
     "description": "Trợ giúp khóa Gemini"
+  },
+  "helpGeminiCustomVocab": {
+    "message": "Thêm tối đa 1.000 tên riêng, từ viết tắt hoặc thuật ngữ chuyên ngành để tăng độ chính xác với Gemini Transcribe 1.",
+    "description": "Trợ giúp cho từ vựng tùy chỉnh của Gemini"
   },
   "helpGeminiGet": {
     "message": "Nhận khóa API miễn phí trong 30 giây tại ",
@@ -228,7 +244,7 @@
     "description": "Trợ giúp mô hình Gemini"
   },
   "helpLocalMode": {
-    "message": "Đảm bảo máy chủ Whisper cục bộ và LLM của bạn đang chạy.",
+    "message": "Đảm bảo máy chủ Whisper cục bộ (ví dụ: faster-whisper trên :8000) đang chạy. Phiên âm trực tiếp 1 lượt theo mặc định.",
     "description": "Trợ giúp chế độ cục bộ"
   },
   "helpMistralKey": {
@@ -244,11 +260,11 @@
     "description": "Mẹo quy trình 2 bước"
   },
   "helpProviderGemini": {
-    "message": "Sử dụng trực tiếp các mô hình Gemini 3.5 Transcribe ở chế độ SMART (loại bỏ từ đệm, tự sửa lỗi và định dạng chỉ trong một bước).",
+    "message": "Sử dụng trực tiếp các mô hình Gemini Transcribe 1 ở chế độ SMART (loại bỏ từ đệm, tự sửa lỗi và định dạng chỉ trong một bước).",
     "description": "Trợ giúp Gemini"
   },
   "helpProviderLocal": {
-    "message": "Xử lý ngoại tuyến 100 % và bảo mật tuyệt đối trên máy tính của bạn qua máy chủ Whisper cục bộ và Ollama hoặc LM Studio.",
+    "message": "Xử lý ngoại tuyến 100 % và bảo mật tuyệt đối trong 1 lượt trên máy tính của bạn qua máy chủ Whisper cục bộ.",
     "description": "Trợ giúp Cục bộ"
   },
   "helpProviderMistral": {
@@ -274,6 +290,10 @@
   "labelGeminiApiKey": {
     "message": "Khóa API Google AI Studio",
     "description": "Nhãn khóa Gemini"
+  },
+  "labelGeminiCustomVocab": {
+    "message": "Từ vựng tùy chỉnh (tùy chọn):",
+    "description": "Nhãn cho từ vựng tùy chỉnh của Gemini"
   },
   "labelGeminiModel": {
     "message": "Mô hình phiên âm Gemini",
@@ -435,6 +455,10 @@
     "message": "AIzaSy...",
     "description": "Gợi ý khóa Gemini"
   },
+  "placeholderGeminiCustomVocab": {
+    "message": "Mỗi thuật ngữ một dòng hoặc cách nhau bằng dấu phẩy (vd: Kubernetes, BigQuery, Acme Corp)",
+    "description": "Văn bản gợi ý cho từ vựng tùy chỉnh của Gemini"
+  },
   "placeholderLocalApiKey": {
     "message": "Để trống nếu không yêu cầu khóa",
     "description": "Gợi ý khóa cục bộ"
@@ -492,7 +516,7 @@
     "description": "Tùy chọn Gemini"
   },
   "providerOptionLocal": {
-    "message": "Mô hình 100 % Cục bộ (Ollama, LM Studio, Whisper cục bộ)",
+    "message": "Mô hình 100 % Cục bộ (Whisper cục bộ)",
     "description": "Tùy chọn Cục bộ"
   },
   "providerOptionMistral": {
@@ -516,7 +540,7 @@
     "description": "Bước 1 sử dụng"
   },
   "readyStep2Desc": {
-    "message": "Nhấp vào Giọt hoặc nhấn Alt+Shift+S (Mac: ⌘⇧S). Nói tự nhiên không lo ấp úng.",
+    "message": "Nhấp vào Giọt hoặc nhấn Alt+Shift+S (Mac: ⌃⇧S). Nói tự nhiên không lo ấp úng.",
     "description": "Mô tả bước 2 sử dụng"
   },
   "readyStep2Title": {
@@ -584,7 +608,7 @@
     "description": "Tiêu đề huy hiệu SMART"
   },
   "smartExplanationText": {
-    "message": "Với Google Gemini 3.5, giọng nói của bạn được xử lý trong một lượt siêu nhanh duy nhất. Mô hình SMART tự động loại bỏ các từ ngập ngừng ('ờ', 'ừ'), ngập ngừng và lặp lại mà không cần lời nhắc viết lại nhân tạo.",
+    "message": "Với Google Gemini Transcribe 1, giọng nói của bạn được xử lý trong một lượt siêu nhanh duy nhất. Mô hình SMART tự động loại bỏ các từ ngập ngừng ('ờ', 'ừ'), ngập ngừng và lặp lại mà không cần lời nhắc viết lại nhân tạo.",
     "description": "Giải thích SMART"
   },
   "snapAlertBody": {
@@ -611,9 +635,17 @@
     "message": "Đã đạt dung lượng tối ưu (5 phút) — Đang hoàn tất…",
     "description": "Trạng thái đạt giới hạn 5 phút"
   },
+  "statusNoSpeech": {
+    "message": "Không phát hiện giọng nói. Vui lòng thử lại.",
+    "description": "Thông báo không chặn khi HTTP 200 trả về văn bản trống"
+  },
   "statusPaused": {
     "message": "Đã tạm dừng — Nhấn Phím cách để tiếp tục",
     "description": "Trạng thái tạm dừng"
+  },
+  "statusPermissionDenied": {
+    "message": "Quyền mạng bị từ chối. Hãy cấp quyền truy cập nguồn này trước khi sử dụng nhà cung cấp.",
+    "description": "Lỗi khi bị từ chối quyền máy chủ"
   },
   "statusPermissionRequired": {
     "message": "Cần quyền truy cập mạng — Nhấp vào huy hiệu công cụ",
@@ -706,5 +738,25 @@
   "step5Title": {
     "message": "5. Tất cả đã sẵn sàng! 🎉",
     "description": "Tiêu đề bước 5"
+  },
+  "stepperAriaLabel": {
+    "message": "Tiến trình cấu hình",
+    "description": "Nhãn trợ năng cho thanh điều hướng các bước"
+  },
+  "statusEditingSelection": {
+    "message": "Đang chỉnh sửa vùng chọn…",
+    "description": "Trạng thái ngắn hiển thị trong viên thuốc khi chỉnh sửa bằng giọng nói văn bản đã chọn với Google Gemini."
+  },
+  "errorSelectionTooLong": {
+    "message": "Vùng chọn quá dài để chỉnh sửa bằng giọng nói.",
+    "description": "Lỗi hiển thị khi văn bản đã chọn vượt quá giới hạn UTF-8 của sourceText trong Gemini."
+  },
+  "macShortcutUpdateNotice": {
+    "message": "Phím tắt mới trên Mac: dùng Control + Shift + S.",
+    "description": "Thông báo một lần trong cửa sổ soạn thư sau khi cập nhật trên macOS về phím tắt mới Control + Shift + S."
+  },
+  "btnDismissNotice": {
+    "message": "Đã hiểu",
+    "description": "Nhãn nút đóng thông báo thay đổi phím tắt macOS."
   }
 }

@@ -3,7 +3,7 @@
  * ═════════════════════════════════════════════════════════════════════════════════
  *
  * Module pur et modulaire encapsulant les 3 familles de moteurs de dictée intelligente :
- *   1. Google Gemini API (Par défaut : gemini-3.5-transcribe REST & gemini-3.5-transcribe-live WebSocket)
+ *   1. Google Gemini API (Par défaut : gemini-transcribe-1 REST & gemini-transcribe-live-1 WebSocket)
  *   2. OpenAI & Tiers Cloud (Mistral, Groq, OpenAI : Pipeline STT Whisper + LLM Nettoyage)
  *   3. Modèle 100 % Local Souverain (Whisper local :8000 + Ollama :11434 / LM Studio :1234)
  *
@@ -16,6 +16,85 @@
 (() => {
   const DEBUG = false;
   const TIMEOUT_REQUETE_MS = 45000; // 45 secondes pour absorber les enregistrements jusqu'à 5 min
+
+  // ── 0. VALIDATION STRICTE D'URLS ANTI-SSRF (M-15) ───────────────────────────
+
+  const HOSTNAMES_LOOPBACK = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+
+  /**
+   * Vérifie si un nom d'hôte correspond strictement à une adresse loopback locale.
+   * @param {string} hostname
+   * @returns {boolean}
+   */
+  function estHostnameLoopback(hostname) {
+    if (!hostname || typeof hostname !== "string") return false;
+    return HOSTNAMES_LOOPBACK.has(hostname.toLowerCase());
+  }
+
+  /**
+   * Détecte les plages IP link-local, non spécifiées ou endpoints metadata cloud.
+   * @param {string} hostname
+   * @returns {boolean}
+   */
+  function estIpLinkLocalOuMetadata(hostname) {
+    if (!hostname || typeof hostname !== "string") return false;
+    const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+    if (/^169\.254\.\d{1,3}\.\d{1,3}$/.test(h)) return true;
+    if (h === "0.0.0.0" || h === "::") return true;
+    if (/^fe[89ab][0-9a-f]:/i.test(h)) return true;
+    if (/^::ffff:169\.254\./i.test(h)) return true;
+    if (h === "metadata.google.internal" || h.endsWith(".metadata.google.internal")) return true;
+    return false;
+  }
+
+  /**
+   * Valide une URL d'endpoint distant ou local via new URL() (anti-SSRF / anti-bypass loopback).
+   * - Schéma https: requis hors loopback exact (localhost, 127.0.0.1, [::1])
+   * - Rejet des identifiants intégrés (user:pass@)
+   * - Rejet des IP link-local / metadata (169.254.169.254, fe80::, 0.0.0.0)
+   * @param {string} urlBrute
+   * @param {Object} [options={}]
+   * @param {boolean} [options.autoriserHttpLoopback=true]
+   * @returns {{ valide: boolean, url: URL | null, estLoopback: boolean, erreur: string | null }}
+   */
+  function validerUrlEndpoint(urlBrute, { autoriserHttpLoopback = true } = {}) {
+    if (typeof urlBrute !== "string" || !urlBrute.trim()) {
+      return { valide: false, url: null, estLoopback: false, erreur: "INVALID_URL" };
+    }
+    let parsed;
+    try {
+      parsed = new URL(urlBrute.trim());
+    } catch {
+      return { valide: false, url: null, estLoopback: false, erreur: "INVALID_URL" };
+    }
+    if (parsed.username || parsed.password) {
+      return { valide: false, url: null, estLoopback: false, erreur: "INVALID_URL" };
+    }
+    const protocole = parsed.protocol.toLowerCase();
+    if (protocole !== "https:" && protocole !== "http:") {
+      return { valide: false, url: null, estLoopback: false, erreur: "INVALID_URL" };
+    }
+    const hostname = parsed.hostname.toLowerCase();
+    if (!hostname || estIpLinkLocalOuMetadata(hostname)) {
+      return { valide: false, url: null, estLoopback: false, erreur: "INVALID_URL" };
+    }
+    const estLoopback = estHostnameLoopback(hostname);
+    if (protocole === "http:" && (!autoriserHttpLoopback || !estLoopback)) {
+      return { valide: false, url: null, estLoopback, erreur: "INVALID_URL" };
+    }
+    return { valide: true, url: parsed, estLoopback, erreur: null };
+  }
+
+  /**
+   * Convertit une URL validée en match pattern WebExtension (sans port ni chemin).
+   * @param {string} urlBrute
+   * @returns {string | null}
+   */
+  function urlVersPatternOrigine(urlBrute) {
+    const check = validerUrlEndpoint(urlBrute);
+    if (!check.valide || !check.url) return null;
+    return `${check.url.protocol}//${check.url.hostname}/*`;
+  }
 
   // ── 1. DÉFINITION DES 3 MODES DE VOIX (STYLES DE FORMATAGE RAMBLER) ─────────
   const MODES_VOIX = {
@@ -69,10 +148,14 @@
     // Suppression des blocs de code Markdown éventuels ```text ... ```
     propre = propre.replace(/^```(?:[a-zA-Z0-9_-]+)?\s*\n?/i, "").replace(/\n?```\s*$/i, "").trim();
 
-    // Suppression des guillemets englobants parasites uniquement s'ils entourent tout le bloc
+    // Suppression des guillemets englobants parasites uniquement s'ils entourent tout le bloc sans guillemets internes
     if (
       (propre.startsWith('"') && propre.endsWith('"') && propre.length >= 2 && !propre.slice(1, -1).includes('"')) ||
-      (propre.startsWith("«") && propre.endsWith("»") && propre.length >= 2)
+      (propre.startsWith("«") &&
+        propre.endsWith("»") &&
+        propre.length >= 2 &&
+        !propre.slice(1, -1).includes("«") &&
+        !propre.slice(1, -1).includes("»"))
     ) {
       propre = propre.slice(1, -1).trim();
     }
@@ -123,12 +206,17 @@
     }
     const base64Pur = base64.includes(",") ? base64.split(",")[1].trim() : base64.trim();
     if (typeof atob === "function") {
-      const binaire = atob(base64Pur);
-      const octets = new Uint8Array(binaire.length);
-      for (let i = 0; i < binaire.length; i++) {
-        octets[i] = binaire.charCodeAt(i);
+      try {
+        const binaire = atob(base64Pur);
+        const octets = new Uint8Array(binaire.length);
+        for (let i = 0; i < binaire.length; i++) {
+          octets[i] = binaire.charCodeAt(i);
+        }
+        return octets;
+      } catch {
+        // Chaîne base64 corrompue ou caractère hors alphabet (InvalidCharacterError)
+        return new Uint8Array(0);
       }
-      return octets;
     }
     // Repli Node.js
     return new Uint8Array(Buffer.from(base64Pur, "base64"));
@@ -164,6 +252,10 @@
     const octets = base64VersUint8Array(audioBase64);
     if (!octets || octets.length === 0) {
       throw new Error("NO_AUDIO");
+    }
+
+    if (!validerUrlEndpoint(sttUrl).valide) {
+      throw new Error("INVALID_PAYLOAD");
     }
 
     const endpoint = construireEndpointSTT(sttUrl);
@@ -209,9 +301,7 @@
     }
 
     const texteBrut = donnees && typeof donnees.text === "string" ? donnees.text.trim() : "";
-    if (!texteBrut) {
-      throw new Error("NO_AUDIO");
-    }
+    // Silence HTTP 200 : retourner "" pour traitement uniforme non bloquant (M-19)
     return texteBrut;
   }
 
@@ -227,7 +317,11 @@
    */
   async function executerNettoyageLLM({ texteBrut, voiceMode = "natural", llmUrl, llmApiKey = "", llmModel = "gpt-4o-mini" }) {
     if (!texteBrut || !texteBrut.trim()) {
-      throw new Error("NO_AUDIO");
+      return "";
+    }
+
+    if (!validerUrlEndpoint(llmUrl).valide) {
+      throw new Error("INVALID_PAYLOAD");
     }
 
     const endpoint = construireEndpointChat(llmUrl);
@@ -293,8 +387,124 @@
 
   // ── 3. FOURNISSEUR 1 : GOOGLE GEMINI API (DÉFAUT) ──────────────────────────
 
+  const MODELES_GEMINI_VALIDES = new Set([
+    "gemini-transcribe-1",
+    "gemini-transcribe-live-1"
+  ]);
+  const MAX_TERMES_VOCABULAIRE_GEMINI = 1000;
+  // Plafonds UTF-8 pour la retouche vocale (sourceText) en mode SMART
+  const MAX_OCTETS_SOURCE_TEXT_REST = 65536; // 64 KiB (plafond officiel Google REST)
+  const MAX_OCTETS_SOURCE_TEXT_LIVE = 30720; // 30 KiB (plafond prudentiel Live lié aux 8 192 tokens de sortie)
+  const REGEX_REFUS_SANS_SOURCE = /^I'?m sorry,?\s+but\s+I\s+don'?t\s+have\s+any\s+previous\s+text\b/i;
+
   /**
-   * Construit l'URL WebSocket officielle (v1beta) pour gemini-3.5-transcribe-live.
+   * Calcule la longueur exacte d'une chaîne en octets UTF-8.
+   * @param {string} chaine
+   * @returns {number}
+   */
+  function mesurerOctetsUtf8(chaine) {
+    if (typeof TextEncoder === "function") {
+      return new TextEncoder().encode(chaine).length;
+    }
+    return unescape(encodeURIComponent(chaine)).length;
+  }
+
+  /**
+   * Valide et nettoie le texte source destiné à la retouche vocale Gemini (sourceText).
+   * Refuse tout dépassement sans troncature silencieuse afin de préserver la sélection d'origine.
+   * @param {string} [texte]
+   * @param {number} [maxOctets=MAX_OCTETS_SOURCE_TEXT_REST]
+   * @returns {{ texte: string, tropLong: boolean }}
+   */
+  function normaliserSourceTextGemini(texte, maxOctets = MAX_OCTETS_SOURCE_TEXT_REST) {
+    if (typeof texte !== "string") {
+      return { texte: "", tropLong: false };
+    }
+    const propre = texte.trim();
+    if (!propre) {
+      return { texte: "", tropLong: false };
+    }
+    if (mesurerOctetsUtf8(propre) > maxOctets) {
+      return { texte: "", tropLong: true };
+    }
+    return { texte: propre, tropLong: false };
+  }
+
+  /**
+   * Détecte le refus conversationnel anglais émis par Gemini SMART lorsqu'aucun sourceText
+   * n'est fourni et qu'un tour silencieux/ambigu est interprété comme une commande d'édition.
+   * @param {string} [texte]
+   * @param {boolean} [aSourceText=false]
+   * @returns {boolean}
+   */
+  function estRefusConversationnelSansSource(texte, aSourceText = false) {
+    if (aSourceText || typeof texte !== "string") {
+      return false;
+    }
+    return REGEX_REFUS_SANS_SOURCE.test(texte.trim());
+  }
+
+  /**
+   * Normalise l'identifiant du modèle Gemini Transcribe vers la série canonique 1.
+   * Assure la migration transparente des anciens identifiants 3.5 stockés en local.
+   * @param {string} [modele]
+   * @param {string} [defaut='gemini-transcribe-1']
+   * @returns {"gemini-transcribe-1" | "gemini-transcribe-live-1"}
+   */
+  function normaliserModeleGemini(modele, defaut = "gemini-transcribe-1") {
+    if (typeof modele === "string") {
+      const propre = modele.replace(/^models\//, "").trim();
+      if (MODELES_GEMINI_VALIDES.has(propre)) {
+        return propre;
+      }
+      if (propre === "gemini-3.5-transcribe") {
+        return "gemini-transcribe-1";
+      }
+      if (propre === "gemini-3.5-transcribe-live") {
+        return "gemini-transcribe-live-1";
+      }
+    }
+    return MODELES_GEMINI_VALIDES.has(defaut) ? defaut : "gemini-transcribe-1";
+  }
+
+  /**
+   * Nettoie, déduplique (insensible à la casse, casse d'origine préservée) et plafonne
+   * une liste de termes de vocabulaire personnalisé pour Gemini Transcribe 1 (max 1 000).
+   * @param {string | string[]} [entree]
+   * @returns {string[]}
+   */
+  function normaliserVocabulaireGemini(entree) {
+    let bruts = [];
+    if (Array.isArray(entree)) {
+      bruts = entree;
+    } else if (typeof entree === "string") {
+      bruts = entree.split(/[\r\n,;]+/);
+    } else {
+      return [];
+    }
+
+    const vus = new Set();
+    const resultat = [];
+    for (const element of bruts) {
+      const terme = element == null ? "" : String(element).trim();
+      if (!terme) continue;
+      const cle = terme.toLowerCase();
+      if (vus.has(cle)) continue;
+      vus.add(cle);
+      resultat.push(terme);
+      if (resultat.length >= MAX_TERMES_VOCABULAIRE_GEMINI) {
+        break;
+      }
+    }
+    return resultat;
+  }
+
+  /**
+   * Construit l'URL WebSocket officielle (v1beta) pour gemini-transcribe-live-1.
+   * Note sécurité (m-06) : l'API BidiGenerateContent v1beta de Google Gemini impose
+   * la transmission de la clé BYOK via le paramètre ?key= lors du handshake WSS,
+   * car l'API WebSocket standard des navigateurs n'autorise pas d'en-tête HTTP
+   * personnalisé (x-goog-api-key). Le transport reste chiffré de bout en bout (TLS/WSS).
    * @param {string} apiKey - Clé API Google AI Studio
    * @returns {string} URL WebSocket complète
    */
@@ -304,15 +514,37 @@
   }
 
   /**
-   * Construit le message d'initialisation WebSocket pour gemini-3.5-transcribe-live en mode SMART.
-   * Note : Le modèle spécialisé gemini-3.5-transcribe-live n'accepte pas de systemInstruction
+   * Construit le message d'initialisation WebSocket pour gemini-transcribe-live-1 en mode SMART.
+   * Note : Le modèle spécialisé gemini-transcribe-live-1 n'accepte pas de systemInstruction
    * et gère nativement le nettoyage via inputAudioTranscription.mode = "SMART".
+   * @param {Object} [options={}] - Options de session (ex: customVocabulary)
    * @returns {Object} Payload JSON de setup Live API
    */
-  function construireSetupGeminiLive() {
+  function construireSetupGeminiLive(options = {}) {
+    const inputAudioTranscription = {
+      mode: "SMART",
+      languageCodes: []
+    };
+
+    const vocabulaire = normaliserVocabulaireGemini(
+      options && (options.customVocabulary !== undefined ? options.customVocabulary : options.geminiCustomVocabulary)
+    );
+    if (vocabulaire.length > 0) {
+      inputAudioTranscription.customVocabulary = vocabulaire;
+    }
+
+    // Injection conditionnelle de sourceText (retouche vocale sur sélection, plafond 30 KiB Live)
+    const normSource = normaliserSourceTextGemini(
+      options && options.sourceText,
+      MAX_OCTETS_SOURCE_TEXT_LIVE
+    );
+    if (!normSource.tropLong && normSource.texte) {
+      inputAudioTranscription.sourceText = normSource.texte;
+    }
+
     return {
       setup: {
-        model: "models/gemini-3.5-transcribe-live",
+        model: "models/gemini-transcribe-live-1",
         generationConfig: {
           responseModalities: ["TEXT"]
         },
@@ -322,10 +554,7 @@
             disabled: true
           }
         },
-        inputAudioTranscription: {
-          mode: "SMART",
-          languageCodes: []
-        }
+        inputAudioTranscription
       }
     };
   }
@@ -336,24 +565,24 @@
     nomComplet: "Google Gemini API",
 
     obtenirLabel(config = {}) {
-      const modele = (config.geminiModel || "gemini-3.5-transcribe-live").trim();
-      if (modele === "gemini-3.5-transcribe-live") {
-        return "Gemini Live";
+      const modele = normaliserModeleGemini(config.geminiModel, "gemini-transcribe-live-1");
+      if (modele === "gemini-transcribe-live-1") {
+        return "Gemini Live 1";
       }
-      return "Gemini 3.5";
+      return "Gemini Transcribe 1";
     },
 
     /**
      * Transcrit et nettoie un enregistrement audio via l'API Google Gemini (mode SMART natif).
-     * Contrat strict de gemini-3.5-transcribe : uniquement inlineData audio et audioTranscriptionConfig.mode = "SMART"
-     * (aucun prompt texte ni paramètre temperature n'est autorisé sur ce modèle ASR dédié).
+     * Contrat strict de gemini-transcribe-1 : inlineData audio et audioTranscriptionConfig.mode = "SMART"
+     * avec customVocabulary optionnel (aucun prompt texte ni paramètre temperature n'est autorisé).
      * @param {string} audioBase64 - Audio encodé en Base64
      * @param {string} [mimeType='audio/webm'] - Type MIME de l'audio
      * @param {string} [_voiceMode='natural'] - Ignoré pour Gemini Transcribe (mode SMART natif)
      * @param {Object} [config={}] - Configuration active
      * @returns {Promise<{success: boolean, text: string}>}
      */
-    async transcrire(audioBase64, mimeType = "audio/webm", _voiceMode = "natural", config = {}) {
+    async transcrire(audioBase64, mimeType = "audio/webm", _voiceMode = "natural", config = {}, options = {}) {
       const apiKey = (config.geminiApiKey || config.apiKey || "").trim();
       if (!apiKey) {
         throw new Error("UNAUTHORIZED");
@@ -368,12 +597,32 @@
         throw new Error("NO_AUDIO");
       }
 
-      // Pour un envoi batch REST, on cible gemini-3.5-transcribe
-      const modeleChoisi = (config.geminiModel || "gemini-3.5-transcribe-live").replace(/^models\//, "").trim();
-      const modeleRest = modeleChoisi === "gemini-3.5-transcribe-live" ? "gemini-3.5-transcribe" : modeleChoisi;
+      // Validation stricte du texte source (retouche vocale sur sélection, plafond 64 KiB REST)
+      const sourceTextBrut = (options && options.sourceText !== undefined) ? options.sourceText : config.sourceText;
+      const normSource = normaliserSourceTextGemini(sourceTextBrut, MAX_OCTETS_SOURCE_TEXT_REST);
+      if (normSource.tropLong) {
+        throw new Error("SELECTION_TOO_LONG");
+      }
+
+      // Pour un envoi batch REST, on cible toujours gemini-transcribe-1
+      const modeleNormalise = normaliserModeleGemini(config.geminiModel, "gemini-transcribe-1");
+      const modeleRest = modeleNormalise === "gemini-transcribe-live-1" ? "gemini-transcribe-1" : modeleNormalise;
 
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modeleRest)}:generateContent`;
       const typePropre = (mimeType || "audio/webm").split(";")[0].trim() || "audio/webm";
+
+      const audioTranscriptionConfig = {
+        mode: "SMART"
+      };
+      const vocabulaire = normaliserVocabulaireGemini(
+        config.geminiCustomVocabulary !== undefined ? config.geminiCustomVocabulary : config.customVocabulary
+      );
+      if (vocabulaire.length > 0) {
+        audioTranscriptionConfig.customVocabulary = vocabulaire;
+      }
+      if (normSource.texte) {
+        audioTranscriptionConfig.sourceText = normSource.texte;
+      }
 
       const payload = {
         contents: [
@@ -389,9 +638,7 @@
           }
         ],
         generationConfig: {
-          audioTranscriptionConfig: {
-            mode: "SMART"
-          }
+          audioTranscriptionConfig
         }
       };
 
@@ -414,18 +661,24 @@
       }
 
       if (!reponse.ok) {
+        let messageErreur = "";
+        try {
+          const detail = await reponse.json();
+          messageErreur = (detail && (detail.error?.message || detail.message || JSON.stringify(detail))) || "";
+        } catch {
+          if (typeof reponse.text === "function") {
+            messageErreur = await reponse.text().catch(() => "");
+          }
+        }
+        if (DEBUG) {
+          console.error(`[MagicVoiceScriber] Erreur API Gemini generateContent (HTTP ${reponse.status}) :`, messageErreur);
+        }
+
         if (reponse.status === 401 || reponse.status === 403) {
           throw new Error("UNAUTHORIZED");
         }
         if (reponse.status === 400) {
-          let detail = "";
-          try {
-            const errBody = await reponse.json();
-            detail = JSON.stringify(errBody || {});
-          } catch {
-            /* Ignorer */
-          }
-          if (detail.includes("API_KEY") || detail.includes("API key")) {
+          if (messageErreur.includes("API_KEY") || messageErreur.includes("API key")) {
             throw new Error("UNAUTHORIZED");
           }
           throw new Error("SERVICE_UNAVAILABLE");
@@ -457,7 +710,7 @@
         };
       }
 
-      // 2. Extraction du texte : priorité à audioTranscription.text (spécifique à gemini-3.5-transcribe), repli sur text
+      // 2. Extraction du texte : priorité à audioTranscription.text (spécifique à gemini-transcribe-1), repli sur text
       if (
         donnees &&
         Array.isArray(donnees.candidates) &&
@@ -479,10 +732,12 @@
           .filter(Boolean)
           .join(" ");
 
-        const textePropre = nettoyerReponseLLM(morceaux);
+        // Sortie ASR brute de gemini-transcribe-1 : conserver intacte la ponctuation et les guillemets internes (M-24)
+        // et filtrer tout refus conversationnel anglais sur session sans sourceText
+        const brut = morceaux.trim();
         return {
           success: true,
-          text: textePropre || ""
+          text: estRefusConversationnelSansSource(brut, Boolean(normSource.texte)) ? "" : brut
         };
       }
 
@@ -493,22 +748,38 @@
   // ── 4. FOURNISSEUR 1 BIS : MISTRAL AI (VOXTRAL MINI 1-PASSE & REALTIME) ─────
 
   const MODELES_MISTRAL_VALIDES = new Set([
-    "voxtral-small-transcribe-latest",
-    "voxtral-mini-transcribe-latest"
+    "voxtral-small-transcribe-3-0",
+    "voxtral-mini-transcribe-3-0"
   ]);
 
   /**
-   * Normalise l'identifiant du modèle Voxtral 3 sélectionné.
-   * Bascule automatiquement sur le modèle SOTA recommandé (Small) si l'ancien
-   * voxtral-mini-latest est présent ou si la valeur est absente/inconnue.
+   * Normalise l'identifiant du modèle Voxtral 3 sélectionné vers les checkpoints canoniques 3.0.
+   * Bascule automatiquement sur le modèle SOTA recommandé (Small 3.0) si un ancien alias
+   * (voxtral-*-latest, voxtral-*-3, voxtral-mini-latest) est présent ou si la valeur est absente/inconnue.
    * @param {string} [modele]
-   * @returns {"voxtral-small-transcribe-latest" | "voxtral-mini-transcribe-latest"}
+   * @returns {"voxtral-small-transcribe-3-0" | "voxtral-mini-transcribe-3-0"}
    */
   function normaliserModeleMistral(modele) {
-    if (typeof modele === "string" && MODELES_MISTRAL_VALIDES.has(modele.trim())) {
-      return modele.trim();
+    if (typeof modele === "string") {
+      const propre = modele.trim();
+      if (MODELES_MISTRAL_VALIDES.has(propre)) {
+        return propre;
+      }
+      if (
+        propre === "voxtral-mini-transcribe-latest" ||
+        propre === "voxtral-mini-latest" ||
+        propre === "voxtral-mini-transcribe-3"
+      ) {
+        return "voxtral-mini-transcribe-3-0";
+      }
+      if (
+        propre === "voxtral-small-transcribe-latest" ||
+        propre === "voxtral-small-transcribe-3"
+      ) {
+        return "voxtral-small-transcribe-3-0";
+      }
     }
-    return "voxtral-small-transcribe-latest";
+    return "voxtral-small-transcribe-3-0";
   }
 
   const FournisseurMistral = {
@@ -518,7 +789,7 @@
 
     obtenirLabel(config = {}) {
       const modele = normaliserModeleMistral(config.mistralModel);
-      return modele === "voxtral-mini-transcribe-latest" ? "Mistral (Mini 3)" : "Mistral (Small 3)";
+      return modele.includes("mini") ? "Mistral (Mini 3)" : "Mistral (Small 3)";
     },
 
     /**
@@ -558,7 +829,12 @@
         throw new Error("SERVICE_UNAVAILABLE");
       }
 
-      const donnees = await rep.json();
+      let donnees;
+      try {
+        donnees = await rep.json();
+      } catch {
+        throw new Error("SERVICE_UNAVAILABLE");
+      }
       const rawSecret = donnees && donnees.client_secret;
       const token = typeof rawSecret === "string" ? rawSecret : (rawSecret && rawSecret.value);
       if (!token) {
@@ -589,7 +865,8 @@
      * @returns {Promise<{success: boolean, text: string}>}
      */
     async transcrire(audioBase64, mimeType = "audio/webm", _voiceMode = "natural", config = {}) {
-      const apiKey = (config.mistralApiKey || config.apiKey || config.sttApiKey || config.llmApiKey || "").trim();
+      // Isolation stricte des clés API : aucune clé d'un autre fournisseur n'est acceptée (M-14)
+      const apiKey = (config.mistralApiKey || "").trim();
       if (!apiKey) {
         throw new Error("UNAUTHORIZED");
       }
@@ -608,7 +885,11 @@
       const formData = new FormData();
       formData.append("file", blobAudio, `dictation.${ext}`);
       formData.append("model", modeleMistral);
-      formData.append("language", "fr");
+      // Détection automatique de la langue par défaut ; paramètre optionnel si explicitement fourni (M-24)
+      const langueExplicite = typeof config.language === "string" ? config.language.trim() : "";
+      if (langueExplicite) {
+        formData.append("language", langueExplicite);
+      }
 
       let reponse;
       try {
@@ -628,6 +909,17 @@
       }
 
       if (!reponse.ok) {
+        let messageErreur = "";
+        try {
+          const detail = await reponse.json();
+          messageErreur = (detail && (detail.message || detail.detail || JSON.stringify(detail))) || "";
+        } catch {
+          messageErreur = await reponse.text().catch(() => "");
+        }
+        if (DEBUG) {
+          console.error(`[MagicVoiceScriber] Erreur API Mistral audio/transcriptions (HTTP ${reponse.status}) :`, messageErreur);
+        }
+
         if (reponse.status === 401 || reponse.status === 403) throw new Error("UNAUTHORIZED");
         if (reponse.status === 429) throw new Error("RATE_LIMITED");
         throw new Error("SERVICE_UNAVAILABLE");
@@ -636,7 +928,10 @@
       let donnees;
       try {
         donnees = await reponse.json();
-      } catch {
+      } catch (errJson) {
+        if (DEBUG) {
+          console.error("[MagicVoiceScriber] Erreur de parsing JSON de la réponse Mistral :", errJson);
+        }
         throw new Error("SERVICE_UNAVAILABLE");
       }
 
@@ -679,13 +974,14 @@
       const sttUrl = (config.sttBaseUrl || "https://api.openai.com").trim();
       const llmUrl = (config.llmBaseUrl || "https://api.openai.com").trim();
 
-      // Garde-fou de sécurité : ne partager la clé entre STT et LLM que s'ils partagent la même origine
-      let memeOrigine = false;
-      try {
-        memeOrigine = new URL(sttUrl).origin === new URL(llmUrl).origin;
-      } catch {
-        memeOrigine = false;
+      const checkStt = validerUrlEndpoint(sttUrl);
+      const checkLlm = validerUrlEndpoint(llmUrl);
+      if (!checkStt.valide || !checkLlm.valide) {
+        throw new Error("INVALID_PAYLOAD");
       }
+
+      // Garde-fou de sécurité : ne partager la clé entre STT et LLM que s'ils partagent la même origine
+      const memeOrigine = checkStt.url.origin === checkLlm.url.origin;
 
       const sttApiKey = (config.sttApiKey || (memeOrigine ? config.llmApiKey : "") || "").trim();
       const sttModel = (config.sttModel || "whisper-1").trim();
@@ -693,7 +989,7 @@
       const llmApiKey = (config.llmApiKey || (memeOrigine ? config.sttApiKey : "") || "").trim();
       const llmModel = (config.llmModel || "gpt-4o-mini").trim();
 
-      const estSttLocal = sttUrl.includes("localhost") || sttUrl.includes("127.0.0.1");
+      const estSttLocal = checkStt.estLoopback;
       if (!estSttLocal && !sttApiKey) {
         throw new Error("UNAUTHORIZED");
       }
@@ -709,6 +1005,14 @@
         sttApiKey,
         sttModel
       });
+
+      // Silence HTTP 200 : retour gracieux sans second appel LLM inutile (M-19)
+      if (!texteBrut) {
+        return {
+          success: true,
+          text: ""
+        };
+      }
 
       // Étape 2 : Nettoyage sémantique et structuration Rambler via LLM
       const textePropre = await executerNettoyageLLM({
@@ -745,7 +1049,8 @@
     },
 
     /**
-     * Exécute le pipeline 100 % local : Whisper local (:8000) puis Ollama (:11434) ou LM Studio (:1234).
+     * Exécute la transcription 100 % locale : STT 1-passe par défaut (Whisper local).
+     * L'étape LLM optionnelle n'est exécutée que si config.localLlmUrl est explicitement renseigné.
      * @param {string} audioBase64 - Audio en Base64
      * @param {string} [mimeType='audio/webm'] - Type MIME
      * @param {string} [voiceMode='natural'] - Mode de voix
@@ -755,11 +1060,15 @@
     async transcrire(audioBase64, mimeType = "audio/webm", voiceMode = "natural", config = {}) {
       const sttUrl = (config.localSttUrl || "http://localhost:8000").trim();
       const sttModel = (config.localSttModel || "whisper-1").trim();
-      const llmUrl = (config.localLlmUrl || "http://localhost:11434").trim();
+      const llmUrl = typeof config.localLlmUrl === "string" ? config.localLlmUrl.trim() : "";
       const llmModel = (config.localLlmModel || "llama3.2").trim();
       const apiKey = (config.localApiKey || "").trim();
 
-      // Étape 1 : Transcription vocale sur le serveur Whisper local
+      if (!validerUrlEndpoint(sttUrl).valide) {
+        throw new Error("INVALID_PAYLOAD");
+      }
+
+      // Étape 1 : Transcription vocale sur le serveur STT local (1-passe par défaut)
       const texteBrut = await executerTranscriptionSTT({
         audioBase64,
         mimeType,
@@ -768,18 +1077,35 @@
         sttModel
       });
 
-      // Étape 2 : Nettoyage sémantique sur Ollama / LM Studio
-      const textePropre = await executerNettoyageLLM({
-        texteBrut,
-        voiceMode,
-        llmUrl,
-        llmApiKey: apiKey,
-        llmModel
-      });
+      // Silence HTTP 200 : retour gracieux non bloquant (M-19)
+      if (!texteBrut) {
+        return {
+          success: true,
+          text: ""
+        };
+      }
+
+      // Étape 2 optionnelle : Nettoyage sémantique uniquement si localLlmUrl est explicitement défini
+      if (llmUrl.length > 0) {
+        if (!validerUrlEndpoint(llmUrl).valide) {
+          throw new Error("INVALID_PAYLOAD");
+        }
+        const textePropre = await executerNettoyageLLM({
+          texteBrut,
+          voiceMode,
+          llmUrl,
+          llmApiKey: apiKey,
+          llmModel
+        });
+        return {
+          success: true,
+          text: textePropre
+        };
+      }
 
       return {
         success: true,
-        text: textePropre
+        text: texteBrut
       };
     }
   };
@@ -806,6 +1132,8 @@
     obtenirUrlWebSocketGeminiLive,
     construireSetupGeminiLive,
     executerNettoyageLLM,
+    validerUrlEndpoint,
+    estHostnameLoopback,
 
     /**
      * Récupère un fournisseur par son identifiant avec son label dynamique.
@@ -835,32 +1163,37 @@
         return Boolean(config.geminiApiKey && config.geminiApiKey.trim().length > 0);
       }
       if (provider === "mistral") {
-        const cle = (config.mistralApiKey || config.apiKey || config.sttApiKey || config.llmApiKey || "").trim();
+        // Isolation stricte : aucune clé d'un autre fournisseur ne peut valider Mistral (M-14)
+        const cle = (config.mistralApiKey || "").trim();
         return cle.length > 0;
       }
       if (provider === "openai") {
         const llmOk = Boolean(config.llmApiKey && config.llmApiKey.trim().length > 0);
         const sttUrl = (config.sttBaseUrl || "https://api.openai.com").trim();
         const llmUrl = (config.llmBaseUrl || "https://api.openai.com").trim();
-        let memeOrigine = false;
-        try {
-          memeOrigine = new URL(sttUrl).origin === new URL(llmUrl).origin;
-        } catch {
-          memeOrigine = false;
+        const checkStt = validerUrlEndpoint(sttUrl);
+        const checkLlm = validerUrlEndpoint(llmUrl);
+        if (!checkStt.valide || !checkLlm.valide) {
+          return false;
         }
-        const estSttLocal = sttUrl.includes("localhost") || sttUrl.includes("127.0.0.1");
+        const memeOrigine = checkStt.url.origin === checkLlm.url.origin;
+        const estSttLocal = checkStt.estLoopback;
         if (!estSttLocal && !memeOrigine) {
           return llmOk && Boolean(config.sttApiKey && config.sttApiKey.trim().length > 0);
         }
         return llmOk;
       }
       if (provider === "local") {
-        return Boolean(
-          config.localSttUrl &&
-          config.localSttUrl.trim().length > 0 &&
-          config.localLlmUrl &&
-          config.localLlmUrl.trim().length > 0
-        );
+        // Mode Local 1-passe par défaut : seule localSttUrl est requise (F-01)
+        const sttUrl = typeof config.localSttUrl === "string" ? config.localSttUrl.trim() : "";
+        if (!sttUrl || !validerUrlEndpoint(sttUrl).valide) {
+          return false;
+        }
+        const llmUrl = typeof config.localLlmUrl === "string" ? config.localLlmUrl.trim() : "";
+        if (llmUrl.length > 0 && !validerUrlEndpoint(llmUrl).valide) {
+          return false;
+        }
+        return true;
       }
       return false;
     },
@@ -873,10 +1206,10 @@
      * @param {string} [voiceMode='natural'] - Mode de voix ('natural', 'pro', 'bullets')
      * @returns {Promise<{success: boolean, text: string}>}
      */
-    async transcrire(config, audioBase64, mimeType = "audio/webm", voiceMode = "natural") {
+    async transcrire(config, audioBase64, mimeType = "audio/webm", voiceMode = "natural", options = {}) {
       const providerId = (config && config.provider) || "gemini";
       const fournisseur = MVSProviders.obtenirFournisseur(providerId, config);
-      return await fournisseur.transcrire(audioBase64, mimeType, voiceMode, config);
+      return await fournisseur.transcrire(audioBase64, mimeType, voiceMode, config, options);
     },
 
     /**
@@ -894,36 +1227,10 @@
             return { success: false, message: "UNAUTHORIZED" };
           }
           const url = "https://generativelanguage.googleapis.com/v1beta/models";
-          const rep = await fetch(url, {
-            headers: { "x-goog-api-key": apiKey },
-            signal: AbortSignal.timeout(10000)
-          });
-          if (!rep.ok) {
-            if (rep.status === 400 || rep.status === 401 || rep.status === 403) {
-              return { success: false, message: "UNAUTHORIZED" };
-            }
-            return { success: false, message: `HTTP ${rep.status}` };
-          }
-          return { success: true, message: "OK" };
-        }
-
-        if (provider === "mistral") {
-          const apiKey = (config.mistralApiKey || config.apiKey || config.sttApiKey || config.llmApiKey || "").trim();
-          if (!apiKey) {
-            return { success: false, message: "UNAUTHORIZED" };
-          }
           let rep;
           try {
-            rep = await fetch("https://api.mistral.ai/v1/client/sessions", {
-              method: "POST",
-              headers: {
-                "Authorization": `Bearer ${apiKey}`,
-                "Content-Type": "application/json"
-              },
-              body: JSON.stringify({
-                purpose: "realtime",
-                model: "voxtral-mini-transcribe-realtime-latest"
-              }),
+            rep = await fetch(url, {
+              headers: { "x-goog-api-key": apiKey },
               signal: AbortSignal.timeout(TIMEOUT_REQUETE_MS)
             });
           } catch (err) {
@@ -932,11 +1239,44 @@
             }
             return { success: false, message: "NETWORK" };
           }
-          if (!rep.ok) {
-            if (rep.status === 401 || rep.status === 403) {
+          if (!rep || !rep.ok) {
+            const statut = rep ? rep.status : 0;
+            if (statut === 400 || statut === 401 || statut === 403) {
               return { success: false, message: "UNAUTHORIZED" };
             }
-            return { success: false, message: `HTTP ${rep.status}` };
+            return { success: false, message: statut ? `HTTP ${statut}` : "SERVICE_UNAVAILABLE" };
+          }
+          return { success: true, message: "OK" };
+        }
+
+        if (provider === "mistral") {
+          // Isolation stricte des clés API Mistral (M-14)
+          const apiKey = (config.mistralApiKey || "").trim();
+          if (!apiKey) {
+            return { success: false, message: "UNAUTHORIZED" };
+          }
+          let rep;
+          try {
+            // Vérification REST alignée sur le catalogue Voxtral 3 sans ouvrir de session realtime (M-17)
+            rep = await fetch("https://api.mistral.ai/v1/models", {
+              method: "GET",
+              headers: {
+                "Authorization": `Bearer ${apiKey}`
+              },
+              signal: AbortSignal.timeout(TIMEOUT_REQUETE_MS)
+            });
+          } catch (err) {
+            if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
+              return { success: false, message: "TIMEOUT" };
+            }
+            return { success: false, message: "NETWORK" };
+          }
+          if (!rep || !rep.ok) {
+            const statut = rep ? rep.status : 0;
+            if (statut === 401 || statut === 403) {
+              return { success: false, message: "UNAUTHORIZED" };
+            }
+            return { success: false, message: statut ? `HTTP ${statut}` : "SERVICE_UNAVAILABLE" };
           }
           return { success: true, message: "OK" };
         }
@@ -960,17 +1300,58 @@
         }
 
         if (provider === "local") {
-          const res = await executerNettoyageLLM({
-            texteBrut: "Euh bonjour, test local.",
-            voiceMode: "natural",
-            llmUrl: config.localLlmUrl || "http://localhost:11434",
-            llmApiKey: config.localApiKey || "",
-            llmModel: config.localLlmModel || "llama3.2"
-          });
-          if (res) {
-            return { success: true, message: "OK" };
+          // Test du serveur STT local (localSttUrl) avec vérification stricte de rep.ok (F-01, M-17)
+          const sttUrl = (config.localSttUrl || "http://localhost:8000").trim();
+          const checkStt = validerUrlEndpoint(sttUrl);
+          if (!checkStt.valide || !checkStt.url) {
+            return { success: false, message: "INVALID_PAYLOAD" };
           }
-          return { success: false, message: "SERVICE_UNAVAILABLE" };
+
+          const urlTestStt = `${checkStt.url.origin}/v1/models`;
+          const headersStt = {};
+          const apiKey = (config.localApiKey || "").trim();
+          if (apiKey) {
+            headersStt["Authorization"] = `Bearer ${apiKey}`;
+          }
+
+          let repStt;
+          try {
+            repStt = await fetch(urlTestStt, {
+              method: "GET",
+              headers: headersStt,
+              signal: AbortSignal.timeout(TIMEOUT_REQUETE_MS)
+            });
+          } catch (err) {
+            if (err && (err.name === "TimeoutError" || err.name === "AbortError")) {
+              return { success: false, message: "TIMEOUT" };
+            }
+            return { success: false, message: "NETWORK" };
+          }
+
+          if (!repStt || !repStt.ok) {
+            const statut = repStt ? repStt.status : 0;
+            if (statut === 401 || statut === 403) {
+              return { success: false, message: "UNAUTHORIZED" };
+            }
+            return { success: false, message: statut ? `HTTP ${statut}` : "SERVICE_UNAVAILABLE" };
+          }
+
+          // Test LLM optionnel uniquement si localLlmUrl est explicitement renseigné
+          const llmUrl = typeof config.localLlmUrl === "string" ? config.localLlmUrl.trim() : "";
+          if (llmUrl.length > 0) {
+            const res = await executerNettoyageLLM({
+              texteBrut: "Euh bonjour, test local.",
+              voiceMode: "natural",
+              llmUrl,
+              llmApiKey: apiKey,
+              llmModel: config.localLlmModel || "llama3.2"
+            });
+            if (!res) {
+              return { success: false, message: "SERVICE_UNAVAILABLE" };
+            }
+          }
+
+          return { success: true, message: "OK" };
         }
 
         return { success: false, message: "UNKNOWN_PROVIDER" };
@@ -996,28 +1377,25 @@
       if (provider === "openai") {
         const preset = config.openaiPreset || "openai";
         if (preset === "openai") return "https://api.openai.com/*";
-        if (preset === "groq") return "https://api.groq.com/*";
         if (preset === "mistral") return "https://api.mistral.ai/*";
-        try {
-          const u = new URL(config.llmBaseUrl || "https://api.openai.com");
-          return `${u.protocol}//${u.hostname}/*`;
-        } catch {
-          return "https://api.openai.com/*";
-        }
+        return urlVersPatternOrigine(config.llmBaseUrl || "https://api.openai.com") || "";
       }
       if (provider === "local") {
-        try {
-          const u = new URL(config.localLlmUrl || "http://localhost:11434");
-          return `${u.protocol}//${u.hostname}/*`;
-        } catch {
-          return "http://localhost/*";
+        const sttUrl = typeof config.localSttUrl === "string" ? config.localSttUrl.trim() : "";
+        const llmUrl = typeof config.localLlmUrl === "string" ? config.localLlmUrl.trim() : "";
+        if (sttUrl) {
+          return urlVersPatternOrigine(sttUrl) || "";
         }
+        if (llmUrl) {
+          return urlVersPatternOrigine(llmUrl) || "";
+        }
+        return "http://localhost/*";
       }
       return "https://generativelanguage.googleapis.com/*";
     },
 
     /**
-     * Calcule l'ensemble des match patterns d'origines WebExtension requis (STT + LLM).
+     * Calcule l'ensemble des match patterns d'origines WebExtension requis (STT + LLM optionnel).
      * @param {string} [provider='gemini']
      * @param {Object} [config={}]
      * @returns {string[]} Liste dédoublée de patterns d'origines
@@ -1032,32 +1410,28 @@
         const preset = config.openaiPreset || "openai";
         if (preset === "openai") {
           ensemble.add("https://api.openai.com/*");
-        } else if (preset === "groq") {
-          ensemble.add("https://api.groq.com/*");
         } else if (preset === "mistral") {
+          // Purge de l'ancien endpoint tiers : seule l'origine Mistral reste associée au preset (M-14)
           ensemble.add("https://api.mistral.ai/*");
-          ensemble.add("https://api.groq.com/*");
         } else {
-          try {
-            const uLlm = new URL(config.llmBaseUrl || "https://api.openai.com");
-            ensemble.add(`${uLlm.protocol}//${uLlm.hostname}/*`);
-          } catch {}
-          try {
-            const uStt = new URL(config.sttBaseUrl || "https://api.openai.com");
-            ensemble.add(`${uStt.protocol}//${uStt.hostname}/*`);
-          } catch {}
+          const pLlm = urlVersPatternOrigine(config.llmBaseUrl || "https://api.openai.com");
+          const pStt = urlVersPatternOrigine(config.sttBaseUrl || "https://api.openai.com");
+          if (pLlm) ensemble.add(pLlm);
+          if (pStt) ensemble.add(pStt);
         }
       } else if (provider === "local") {
-        try {
-          const uLlm = new URL(config.localLlmUrl || "http://localhost:11434");
-          ensemble.add(`${uLlm.protocol}//${uLlm.hostname}/*`);
-        } catch {
+        const sttUrl = typeof config.localSttUrl === "string" ? config.localSttUrl.trim() : "";
+        const llmUrl = typeof config.localLlmUrl === "string" ? config.localLlmUrl.trim() : "";
+        if (sttUrl) {
+          const pStt = urlVersPatternOrigine(sttUrl);
+          if (pStt) ensemble.add(pStt);
+        } else if (!llmUrl) {
           ensemble.add("http://localhost/*");
         }
-        try {
-          const uStt = new URL(config.localSttUrl || "http://localhost:8000");
-          ensemble.add(`${uStt.protocol}//${uStt.hostname}/*`);
-        } catch {}
+        if (llmUrl) {
+          const pLlm = urlVersPatternOrigine(llmUrl);
+          if (pLlm) ensemble.add(pLlm);
+        }
       }
       return Array.from(ensemble);
     },
@@ -1092,10 +1466,20 @@
       const s = (segment || "").trim();
       if (!b) return s;
       if (!s) return b;
+      // Si le segment est strictement identique à la base (doublon intégral), conserver la base
+      if (s === b) return b;
       // Si le segment reçu contient déjà la base (mode cumulatif), le segment remplace la base
       if (s.startsWith(b)) return s;
-      // Si le segment est déjà inclus à la fin de la base (redite ou écho tardif), conserver la base
-      if (b.endsWith(s)) return b;
+      // Ne supprimer que les échos tardifs probables (frontière de mot et segment multi-mots ou ponctué)
+      // afin de préserver les redites orales légitimes d'un mot isolé (m-10)
+      if (b.endsWith(s)) {
+        const avant = b.slice(0, b.length - s.length);
+        const frontiereMot = avant.length === 0 || /\s/.test(avant.slice(-1));
+        const estEchoProbable = s.includes(" ") || /[.!?]$/.test(s);
+        if (frontiereMot && estEchoProbable) {
+          return b;
+        }
+      }
       // Sinon concaténation incrémentale propre avec gestion de la ponctuation
       if (/^[,.;:!?]/.test(s)) {
         return `${b}${s}`;
@@ -1104,7 +1488,15 @@
     },
 
     normaliserModeleMistral: normaliserModeleMistral,
-    MODELES_MISTRAL_VALIDES: MODELES_MISTRAL_VALIDES
+    MODELES_MISTRAL_VALIDES: MODELES_MISTRAL_VALIDES,
+    normaliserModeleGemini: normaliserModeleGemini,
+    normaliserVocabulaireGemini: normaliserVocabulaireGemini,
+    normaliserSourceTextGemini: normaliserSourceTextGemini,
+    estRefusConversationnelSansSource: estRefusConversationnelSansSource,
+    MODELES_GEMINI_VALIDES: MODELES_GEMINI_VALIDES,
+    MAX_TERMES_VOCABULAIRE_GEMINI: MAX_TERMES_VOCABULAIRE_GEMINI,
+    MAX_OCTETS_SOURCE_TEXT_REST: MAX_OCTETS_SOURCE_TEXT_REST,
+    MAX_OCTETS_SOURCE_TEXT_LIVE: MAX_OCTETS_SOURCE_TEXT_LIVE
   };
 
   // Exposition pour le background script, la popup et les tests unitaires Node.js

@@ -1,6 +1,6 @@
 {
   "name": "magic-voice-scriber-thunderbird",
-  "version": "1.4.4",
+  "version": "1.5.0",
   "description": "Smart semantic voice dictation inspired by Google Rambler for Thunderbird 128+ ESR (Gemini, Mistral Voxtral 3, Local Whisper).",
   "author": "MTF Karukera",
   "license": "MPL-2.0",

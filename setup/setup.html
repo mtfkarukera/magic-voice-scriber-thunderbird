@@ -19,8 +19,8 @@
       </div>
 
       <!-- ── INDICATEUR D'ÉTAPES (STEPPER 5 ÉTAPES) ── -->
-      <nav class="mvs-stepper" aria-label="Progression de la configuration">
-        <button type="button" class="mvs-step-indicator active" data-step="1" id="step-btn-1">
+      <nav class="mvs-stepper" data-i18n-aria-label="stepperAriaLabel" aria-label="Setup progress">
+        <button type="button" class="mvs-step-indicator active" data-step="1" id="step-btn-1" aria-current="step">
           <span class="mvs-step-num">1</span>
           <span class="mvs-step-label" data-i18n="step1Label">Micro & OS</span>
         </button>
@@ -54,7 +54,7 @@
       <!-- ══════════════════════════════════════════════════════════════════ -->
       <section id="step-panel-1" class="mvs-step-panel active" role="region" aria-labelledby="step-btn-1">
         <div class="mvs-panel-intro">
-          <h2 data-i18n="step1Title">1. Diagnostic du Microphone et Compatibilité Système</h2>
+          <h2 tabindex="-1" data-i18n="step1Title">1. Diagnostic du Microphone et Compatibilité Système</h2>
           <p class="mvs-panel-desc" data-i18n="step1Desc">Vérifiez que Thunderbird a bien l'autorisation d'accéder à votre matériel microphone avant de commencer.</p>
         </div>
 
@@ -70,7 +70,7 @@
 
           <!-- Zone de Test Microphone en direct -->
           <div class="mvs-mic-tester">
-            <div class="mvs-mic-visualizer" id="mic-visualizer">
+            <div class="mvs-mic-visualizer" id="mic-visualizer" aria-hidden="true">
               <div class="mvs-waveform-bar"></div>
               <div class="mvs-waveform-bar"></div>
               <div class="mvs-waveform-bar"></div>
@@ -91,8 +91,9 @@
               <strong data-i18n="snapAlertTitle">Attention aux utilisateurs Ubuntu Linux (Version Snap)</strong>
               <p data-i18n="snapAlertBody">Le paquet Snap officiel de Thunderbird bloque l'accès au microphone (absence du connecteur audio). Pour migrer vers la version native .deb sans risquer de réinstallation Snap lors des mises à jour ni perdre vos e-mails :</p>
               <div class="mvs-alert-actions">
-                <a href="https://mtfk.fr/installer-thunderbird-deb-ubuntu-sans-snap/" target="_blank" rel="noopener noreferrer" class="mvs-btn-tutorial" data-i18n="btnReadUbuntuTutorial">
-                  📖 Consulter le tutoriel pas-à-pas (Migration profil &amp; Pinning APT) →
+                <a href="https://mtfk.fr/installer-thunderbird-deb-ubuntu-sans-snap/" target="_blank" rel="noopener noreferrer" class="mvs-btn-tutorial">
+                  <span data-i18n="btnReadUbuntuTutorial">Consulter le tutoriel pas-à-pas (Migration profil &amp; Pinning APT) →</span>
+                  <span class="mvs-sr-only" data-i18n="externalLinkNotice">(ouvre un nouvel onglet)</span>
                 </a>
               </div>
               <p class="mvs-alert-subtext" data-i18n="snapAlertTerminalSubtext">Ou pour les utilisateurs avancés, exécutez la commande complète avec priorité APT 1001 :</p>
@@ -130,7 +131,7 @@
       <!-- ══════════════════════════════════════════════════════════════════ -->
       <section id="step-panel-2" class="mvs-step-panel" role="region" aria-labelledby="step-btn-2">
         <div class="mvs-panel-intro">
-          <h2 data-i18n="step2Title">2. Choix du Moteur d'IA (BYOK)</h2>
+          <h2 tabindex="-1" data-i18n="step2Title">2. Choix du Moteur d'IA (BYOK)</h2>
           <p class="mvs-panel-desc" data-i18n="step2Desc">Choisissez votre fournisseur d'intelligence artificielle et saisissez votre clé d'API personnelle sécurisée.</p>
         </div>
 
@@ -141,7 +142,7 @@
             <select id="setup-select-provider" class="mvs-select">
               <option value="gemini" data-i18n="providerOptionGemini">Google Gemini (Recommandé — Rapide, gratuit & streaming Live)</option>
               <option value="mistral" data-i18n="providerOptionMistral">Mistral AI (Voxtral haute fidélité)</option>
-              <option value="local" data-i18n="providerOptionLocal">100 % Local &amp; Souverain (Whisper local + Ollama / LM Studio)</option>
+              <option value="local" data-i18n="providerOptionLocal">Modèle 100 % Local (Whisper local)</option>
             </select>
           </div>
 
@@ -150,12 +151,17 @@
             <div class="mvs-field">
               <label for="setup-gemini-key" data-i18n="labelGeminiApiKey">Clé API Google Gemini (AI Studio) :</label>
               <div class="mvs-input-group">
-                <input type="password" id="setup-gemini-key" class="mvs-input" placeholder="AIzaSy..." autocomplete="off">
-                <button type="button" id="btn-toggle-setup-gemini-key" class="mvs-btn-icon" title="Afficher/Masquer" aria-label="Afficher ou masquer la clé API Gemini" aria-pressed="false">👁</button>
+                <input type="password" id="setup-gemini-key" class="mvs-input" placeholder="AIzaSy..." autocomplete="off" aria-describedby="help-setup-gemini-key">
+                <button type="button" id="btn-toggle-setup-gemini-key" class="mvs-btn-icon" data-i18n-title="btnToggleVisibility" data-i18n-aria-label="btnToggleVisibility" aria-pressed="false">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
               </div>
-              <p class="mvs-help">
+              <p id="help-setup-gemini-key" class="mvs-help">
                 <span data-i18n="helpGeminiGet">Obtenez votre clé gratuite en 30 secondes sur </span>
-                <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener">Google AI Studio</a>.
+                <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio<span class="mvs-sr-only" data-i18n="externalLinkNotice">(ouvre un nouvel onglet)</span></a>.
               </p>
             </div>
           </div>
@@ -165,22 +171,27 @@
             <div class="mvs-field">
               <label for="setup-mistral-key" data-i18n="labelMistralApiKey">Clé API Mistral AI :</label>
               <div class="mvs-input-group">
-                <input type="password" id="setup-mistral-key" class="mvs-input" data-i18n-placeholder="placeholderMistralApiKey" placeholder="Votre clé API Mistral..." autocomplete="off">
-                <button type="button" id="btn-toggle-setup-mistral-key" class="mvs-btn-icon" title="Afficher/Masquer" aria-label="Afficher ou masquer la clé API Mistral" aria-pressed="false">👁</button>
+                <input type="password" id="setup-mistral-key" class="mvs-input" data-i18n-placeholder="placeholderMistralApiKey" placeholder="Votre clé API Mistral..." autocomplete="off" aria-describedby="help-setup-mistral-key">
+                <button type="button" id="btn-toggle-setup-mistral-key" class="mvs-btn-icon" data-i18n-title="btnToggleVisibility" data-i18n-aria-label="btnToggleVisibility" aria-pressed="false">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                </button>
               </div>
-              <p class="mvs-help">
+              <p id="help-setup-mistral-key" class="mvs-help">
                 <span data-i18n="helpMistralKey">Obtenez votre clé sur console.mistral.ai</span>
-                (<a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">console.mistral.ai</a>).
+                (<a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener noreferrer">console.mistral.ai<span class="mvs-sr-only" data-i18n="externalLinkNotice">(ouvre un nouvel onglet)</span></a>).
               </p>
             </div>
 
             <div class="mvs-field">
               <label for="setup-mistral-model" data-i18n="labelMistralModel">Modèle Mistral (Voxtral 3) :</label>
-              <select id="setup-mistral-model" class="mvs-select">
-                <option value="voxtral-small-transcribe-latest" data-i18n="mistralModelSmall" selected>Voxtral Small Transcribe 3 — Haute précision SOTA (Recommandé)</option>
-                <option value="voxtral-mini-transcribe-latest" data-i18n="mistralModelMini">Voxtral Mini Transcribe 3 — Ultra-rapide &amp; faible latence</option>
+              <select id="setup-mistral-model" class="mvs-select" aria-describedby="help-setup-mistral-model">
+                <option value="voxtral-small-transcribe-3-0" data-i18n="mistralModelSmall" selected>Voxtral Small Transcribe 3 — Haute précision SOTA (Recommandé)</option>
+                <option value="voxtral-mini-transcribe-3-0" data-i18n="mistralModelMini">Voxtral Mini Transcribe 3 — Ultra-rapide &amp; faible latence</option>
               </select>
-              <p class="mvs-help" data-i18n="helpMistralModel">Voxtral Small 3 offre la meilleure précision multilingue (recommandé). Voxtral Mini 3 privilégie la vitesse pure.</p>
+              <p id="help-setup-mistral-model" class="mvs-help" data-i18n="helpMistralModel">Voxtral Small 3 offre la meilleure précision multilingue (recommandé). Voxtral Mini 3 privilégie la vitesse pure.</p>
             </div>
           </div>
 
@@ -188,9 +199,9 @@
           <div id="setup-panel-local" class="mvs-provider-box mvs-hidden">
             <div class="mvs-field">
               <label for="setup-local-url" data-i18n="labelLocalSttUrl">URL du serveur STT local (Whisper) :</label>
-              <input type="url" id="setup-local-url" class="mvs-input" value="http://localhost:8000">
+              <input type="url" id="setup-local-url" class="mvs-input" value="http://localhost:8000" aria-describedby="help-setup-local-mode">
             </div>
-            <p class="mvs-help" data-i18n="helpLocalMode">Assurez-vous que votre serveur Whisper (ex: faster-whisper sur :8000) et votre LLM sont démarrés.</p>
+            <p id="help-setup-local-mode" class="mvs-help" data-i18n="helpLocalMode">Assurez-vous que votre serveur Whisper local (ex. faster-whisper sur :8000) est démarré. Transcription directe en 1 passe par défaut.</p>
           </div>
 
           <!-- Bouton Test Connexion API -->
@@ -198,7 +209,7 @@
             <button type="button" id="btn-test-api" class="mvs-btn mvs-btn-secondary">
               <span data-i18n="btnTestConnection">Tester la connexion</span>
             </button>
-            <span id="api-test-status" class="mvs-api-status" aria-live="polite"></span>
+            <span id="api-test-status" class="mvs-api-status" role="status" aria-live="polite"></span>
           </div>
         </div>
 
@@ -217,7 +228,7 @@
       <!-- ══════════════════════════════════════════════════════════════════ -->
       <section id="step-panel-3" class="mvs-step-panel" role="region" aria-labelledby="step-btn-3">
         <div class="mvs-panel-intro">
-          <h2 data-i18n="step3Title">3. Préférences de Dictée &amp; Ergonomie</h2>
+          <h2 tabindex="-1" data-i18n="step3Title">3. Préférences de Dictée &amp; Ergonomie</h2>
           <p class="mvs-panel-desc" data-i18n="step3Desc">Votre voix est nettoyée et structurée en 1 passe native (&lt; 250 ms) sans latence.</p>
         </div>
 
@@ -239,12 +250,12 @@
           <div class="mvs-field mvs-switch-field">
             <div class="mvs-field-info">
               <label for="setup-caret-gem-enabled" data-i18n="labelCaretGemEnabled">Afficher la Goutte Vocale au repos sous le curseur</label>
-              <p class="mvs-help" data-i18n="helpCaretGemEnabled">Par défaut, l'extension est furtive et n'apparaît que lors du raccourci clavier.</p>
+              <p id="help-setup-caret-gem-enabled" class="mvs-help" data-i18n="helpCaretGemEnabled">Par défaut, l'extension est furtive et n'apparaît que lors du raccourci clavier.</p>
             </div>
-            <label class="mvs-switch" aria-label="Afficher la Goutte Vocale au repos sous le curseur">
-              <input type="checkbox" id="setup-caret-gem-enabled">
-              <span class="mvs-slider"></span>
-            </label>
+            <span class="mvs-switch">
+              <input type="checkbox" id="setup-caret-gem-enabled" role="switch" aria-describedby="help-setup-caret-gem-enabled">
+              <span class="mvs-slider" aria-hidden="true"></span>
+            </span>
           </div>
 
           <hr class="mvs-divider">
@@ -253,7 +264,7 @@
             <span class="mvs-shortcut-icon" aria-hidden="true">⌨️</span>
             <div>
               <strong data-i18n="shortcutLabel">Raccourci de dictée rapide :</strong>
-              <kbd id="setup-shortcut-badge">Alt + Shift + D</kbd>
+              <kbd id="setup-shortcut-badge">Alt + Shift + S</kbd>
               <span class="mvs-text-muted" data-i18n="shortcutDesc">(ou clic sur la Goutte Vocale orange sous votre curseur)</span>
             </div>
           </div>
@@ -274,7 +285,7 @@
       <!-- ══════════════════════════════════════════════════════════════════ -->
       <section id="step-panel-4" class="mvs-step-panel" role="region" aria-labelledby="step-btn-4">
         <div class="mvs-panel-intro">
-          <h2 data-i18n="step4Title">4. Essayez la Magie en direct ! ✨</h2>
+          <h2 tabindex="-1" data-i18n="step4Title">4. Essayez la Magie en direct ! ✨</h2>
           <p class="mvs-panel-desc" data-i18n="step4Desc">Faites le test vous-même : lisez cette phrase à voix haute avec ses hésitations pour voir le texte nettoyé en temps réel.</p>
         </div>
 
@@ -289,7 +300,7 @@
 
           <!-- Zone d'enregistrement démonstration -->
           <div class="mvs-demo-recorder">
-            <div class="mvs-mic-visualizer" id="demo-visualizer">
+            <div class="mvs-mic-visualizer" id="demo-visualizer" aria-hidden="true">
               <div class="mvs-waveform-bar"></div>
               <div class="mvs-waveform-bar"></div>
               <div class="mvs-waveform-bar"></div>
@@ -338,7 +349,7 @@
       <!-- ══════════════════════════════════════════════════════════════════ -->
       <section id="step-panel-5" class="mvs-step-panel" role="region" aria-labelledby="step-btn-5">
         <div class="mvs-panel-intro">
-          <h2 data-i18n="step5Title">5. Tout est prêt ! 🎉</h2>
+          <h2 tabindex="-1" data-i18n="step5Title">5. Tout est prêt ! 🎉</h2>
           <p class="mvs-panel-desc" data-i18n="step5Desc">Votre environnement de dictée vocale sémantique est entièrement configuré.</p>
         </div>
 
@@ -352,13 +363,14 @@
             </li>
             <li>
               <strong data-i18n="readyStep2Title">2. Lancez la prise de parole</strong>
-              <p data-i18n="readyStep2Desc">Cliquez sur la Goutte ou appuyez sur <kbd>Alt+Shift+S</kbd> (Mac: <kbd>⌘⇧S</kbd>). Parlez librement sans vous soucier des hésitations.</p>
+              <p data-i18n="readyStep2Desc">Cliquez sur la Goutte ou appuyez sur <kbd>Alt+Shift+S</kbd> (Mac: <kbd>⌃⇧S</kbd>). Parlez librement sans vous soucier des hésitations.</p>
             </li>
             <li>
               <strong data-i18n="readyStep3Title">3. Insertion instantanée</strong>
               <p data-i18n="readyStep3Desc">Appuyez sur Entrée ou cliquez sur la pilule sonore : votre texte nettoyé et ponctué s'insère directement au curseur !</p>
             </li>
           </ol>
+          <p id="setup-finish-status" class="mvs-api-status mvs-hidden" role="status" aria-live="polite"></p>
         </div>
 
         <footer class="mvs-step-footer">

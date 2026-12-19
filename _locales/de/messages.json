@@ -107,6 +107,10 @@
     "message": "API-Schlüssel anzeigen / verbergen",
     "description": "Tooltip Schlüssel anzeigen"
   },
+  "btnToggleVisibility": {
+    "message": "API-Schlüssel anzeigen / verbergen",
+    "description": "Barrierefreies Label für API-Schlüssel-Umschalter"
+  },
   "cmdCopied": {
     "message": "Befehl kopiert ✓",
     "description": "Notification copie commande bash"
@@ -116,7 +120,7 @@
     "description": "Kurze Beschriftung der Schaltfläche im Verfassen-Fenster"
   },
   "composeActionTitle": {
-    "message": "PC: Alt+Umschalt+S • Mac: ⌘⇧S oder ⌥⇧S",
+    "message": "PC: Alt+Umschalt+S • Mac: ⌃⇧S",
     "description": "Tooltip der Schaltfläche im Verfassen-Fenster"
   },
   "demoBadgeAutocorrect": {
@@ -203,13 +207,21 @@
     "message": "Magic Voice Scriber",
     "description": "Name der Erweiterung"
   },
+  "externalLinkNotice": {
+    "message": "(öffnet in einem neuen Tab)",
+    "description": "Screenreader-Hinweis für Links, die in einem neuen Tab öffnen"
+  },
   "geminiModelBatch": {
-    "message": "gemini-3.5-transcribe — Vollständige Aufnahme (Push-to-Talk via REST)",
+    "message": "gemini-transcribe-1 — Vollständige Aufnahme (Push-to-Talk via REST)",
     "description": "Option 1 Gemini-Modell"
   },
   "geminiModelLive": {
-    "message": "gemini-3.5-transcribe-live — Wörter beim Sprechen anzeigen (WebSocket)",
+    "message": "gemini-transcribe-live-1 — Wörter beim Sprechen anzeigen (WebSocket)",
     "description": "Option 2 Gemini-Modell"
+  },
+  "geminiVocabCounterLimit": {
+    "message": "Limit erreicht: Nur die ersten 1 000 eindeutigen Begriffe werden gespeichert und an Gemini gesendet.",
+    "description": "Warnung bei Überschreitung von 1 000 eindeutigen Begriffen"
   },
   "helpCaretGemEnabled": {
     "message": "Standardmäßig ist die Erweiterung unauffällig und erscheint nur bei Tastenkombination.",
@@ -218,6 +230,10 @@
   "helpGeminiApiKey": {
     "message": "Kostenlosen Schlüssel unter aistudio.google.com erstellen",
     "description": "Hilfe Gemini-Schlüssel"
+  },
+  "helpGeminiCustomVocab": {
+    "message": "Fügen Sie bis zu 1 000 Eigennamen, Akronyme oder Fachbegriffe hinzu, um die Erkennungsgenauigkeit mit Gemini Transcribe 1 zu verbessern.",
+    "description": "Hilfetext für benutzerdefiniertes Gemini-Vokabular"
   },
   "helpGeminiGet": {
     "message": "Kostenlosen Schlüssel in 30 Sekunden erhalten auf ",
@@ -228,7 +244,7 @@
     "description": "Hilfe Gemini-Modelle"
   },
   "helpLocalMode": {
-    "message": "Stellen Sie sicher, dass Ihr lokaler Whisper-Server und Ihr LLM gestartet sind.",
+    "message": "Stellen Sie sicher, dass Ihr lokaler Whisper-Server (z. B. faster-whisper auf :8000) läuft. Direkte 1-Pass-Transkription als Standard.",
     "description": "Lokaler Modus Hilfe"
   },
   "helpMistralKey": {
@@ -244,11 +260,11 @@
     "description": "Tipp Pipeline"
   },
   "helpProviderGemini": {
-    "message": "Nutzt nativ die Gemini 3.5 Transcribe Modelle im SMART-Modus (Entfernung von Füllwörtern, Selbstkorrekturen und Formatierung in einem Durchgang).",
+    "message": "Nutzt nativ die Gemini Transcribe 1 Modelle im SMART-Modus (Entfernung von Füllwörtern, Selbstkorrekturen und Formatierung in einem Durchgang).",
     "description": "Hilfetext Gemini"
   },
   "helpProviderLocal": {
-    "message": "100 % Offline- und souveräne Verarbeitung auf Ihrem Computer über einen lokalen Whisper-Server und Ollama oder LM Studio.",
+    "message": "100 % Offline- und souveräne 1-Pass-Verarbeitung auf Ihrem Computer über einen lokalen Whisper-Server.",
     "description": "Hilfetext Lokal"
   },
   "helpProviderMistral": {
@@ -274,6 +290,10 @@
   "labelGeminiApiKey": {
     "message": "Google AI Studio API-Schlüssel",
     "description": "Label Gemini-Schlüssel"
+  },
+  "labelGeminiCustomVocab": {
+    "message": "Benutzerdefiniertes Vokabular (optional):",
+    "description": "Beschriftung für benutzerdefiniertes Gemini-Vokabular"
   },
   "labelGeminiModel": {
     "message": "Gemini-Transkriptionsmodell",
@@ -435,6 +455,10 @@
     "message": "AIzaSy...",
     "description": "Platzhalter Gemini-Schlüssel"
   },
+  "placeholderGeminiCustomVocab": {
+    "message": "Ein Begriff pro Zeile oder durch Kommas getrennt (z. B. Kubernetes, BigQuery, Acme GmbH)",
+    "description": "Platzhalter für benutzerdefiniertes Gemini-Vokabular"
+  },
   "placeholderLocalApiKey": {
     "message": "Leer lassen, falls kein Schlüssel erforderlich ist",
     "description": "Platzhalter lokaler Schlüssel"
@@ -492,7 +516,7 @@
     "description": "Option Gemini"
   },
   "providerOptionLocal": {
-    "message": "100 % Lokales Modell (Ollama, LM Studio, Lokales Whisper)",
+    "message": "100 % Lokales Modell (Lokales Whisper)",
     "description": "Option Lokal"
   },
   "providerOptionMistral": {
@@ -516,7 +540,7 @@
     "description": "Schritt 1 Nutzung"
   },
   "readyStep2Desc": {
-    "message": "Auf den Tropfen klicken oder Alt+Shift+S drücken (Mac: ⌘⇧S). Frei sprechen.",
+    "message": "Auf den Tropfen klicken oder Alt+Shift+S drücken (Mac: ⌃⇧S). Frei sprechen.",
     "description": "Beschreibung Schritt 2"
   },
   "readyStep2Title": {
@@ -584,7 +608,7 @@
     "description": "SMART Badge Titel"
   },
   "smartExplanationText": {
-    "message": "Mit Google Gemini 3.5 wird Ihre Stimme in einem einzigen, ultraschnellen Durchgang verarbeitet. Das SMART-Modell entfernt automatisch Füllwörter ('äh', 'öh'), Fehlstarts und Wiederholungen ganz ohne künstliche Umformulierungs-Prompts.",
+    "message": "Mit Google Gemini Transcribe 1 wird Ihre Stimme in einem einzigen, ultraschnellen Durchgang verarbeitet. Das SMART-Modell entfernt automatisch Füllwörter ('äh', 'öh'), Fehlstarts und Wiederholungen ganz ohne künstliche Umformulierungs-Prompts.",
     "description": "SMART Erklärung"
   },
   "snapAlertBody": {
@@ -611,9 +635,17 @@
     "message": "Optimale Kapazität erreicht (5 Min.) — Wird abgeschlossen…",
     "description": "Status bei Erreichen des 5-Minuten-Limits"
   },
+  "statusNoSpeech": {
+    "message": "Keine Sprache erkannt. Bitte versuchen Sie es erneut.",
+    "description": "Nicht blockierender Hinweis bei leerer HTTP-200-Transkription"
+  },
   "statusPaused": {
     "message": "Pausiert — Leertaste drücken zum Fortsetzen",
     "description": "Pausenstatus"
+  },
+  "statusPermissionDenied": {
+    "message": "Netzwerkberechtigung verweigert. Autorisieren Sie den Zugriff auf diesen Ursprung vor der Nutzung.",
+    "description": "Fehler bei verweigerter Host-Berechtigung"
   },
   "statusPermissionRequired": {
     "message": "Netzwerkberechtigung erforderlich — Klicken Sie auf das Engine-Badge",
@@ -706,5 +738,25 @@
   "step5Title": {
     "message": "5. Alles bereit! 🎉",
     "description": "Schritt 5 Titel"
+  },
+  "stepperAriaLabel": {
+    "message": "Einrichtungsfortschritt",
+    "description": "Barrierefreies Label für die Schrittnavigation"
+  },
+  "statusEditingSelection": {
+    "message": "Auswahl wird bearbeitet…",
+    "description": "Kurzer Status in der Kapsel bei der Sprachbearbeitung einer Textauswahl mit Google Gemini."
+  },
+  "errorSelectionTooLong": {
+    "message": "Auswahl zu lang für die Sprachbearbeitung.",
+    "description": "Fehler, wenn der ausgewählte Text das UTF-8-Limit für Gemini sourceText überschreitet."
+  },
+  "macShortcutUpdateNotice": {
+    "message": "Neues Mac-Tastenkürzel: Verwenden Sie Control + Umschalt + S.",
+    "description": "Einmaliger Hinweis im Verfassen-Fenster nach einem macOS-Update zum neuen Tastenkürzel Control + Umschalt + S."
+  },
+  "btnDismissNotice": {
+    "message": "Verstanden",
+    "description": "Schaltflächenbeschriftung zum Schließen des einmaligen macOS-Tastenkürzel-Hinweises."
   }
 }

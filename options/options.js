@@ -5,7 +5,7 @@
  * Responsabilités :
  *   1. Appliquer l'internationalisation native sur tous les nœuds déclaratifs (6 langues)
  *   2. Charger et sauvegarder les préférences dans browser.storage.local
- *   3. Gérer les préréglages Cloud (OpenAI, Groq, Mistral, Custom) et Locaux (Ollama, LM Studio)
+ *   3. Gérer le trio de moteurs 1-passe (Google Gemini, Mistral AI Voxtral 3, Whisper Local)
  *   4. Vérifier et demander en 1 clic les permissions d'hôtes WebExtension
  *   5. Tester en direct la connexion au moteur sélectionné
  *
@@ -65,8 +65,8 @@ function appliquerI18n() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   if (api && api.i18n && typeof api.i18n.getUILanguage === "function") {
-    const lang = api.i18n.getUILanguage().slice(0, 2);
-    document.documentElement.lang = lang;
+    const langUi = api.i18n.getUILanguage();
+    document.documentElement.lang = (typeof langUi === "string" && langUi.split(/[-_]/)[0]) || "en";
   }
   appliquerI18n();
 
@@ -81,6 +81,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   const inputGeminiKey = document.getElementById("gemini-api-key");
   const btnToggleGeminiKey = document.getElementById("btn-toggle-gemini-key");
   const selectGeminiModel = document.getElementById("gemini-model");
+  const textareaGeminiVocab = document.getElementById("gemini-custom-vocabulary");
+  const vocabCounter = document.getElementById("gemini-vocab-counter");
+  const vocabWarning = document.getElementById("gemini-vocab-warning");
 
   // Section 1B : Mistral AI
   const sectionMistral = document.getElementById("section-mistral");
@@ -109,25 +112,29 @@ document.addEventListener("DOMContentLoaded", async () => {
   const DEFAUTS = {
     provider: "gemini",
     geminiApiKey: "",
-    geminiModel: "gemini-3.5-transcribe-live",
+    geminiModel: "gemini-transcribe-live-1",
+    geminiCustomVocabulary: [],
     mistralApiKey: "",
-    mistralModel: "voxtral-small-transcribe-latest",
+    mistralModel: "voxtral-small-transcribe-3-0",
     localSttUrl: "http://localhost:8000",
     localSttModel: "whisper-1",
     caretGemEnabled: false,
-    voiceModePolicy: "default",
+    voiceModePolicy: "remember",
     defaultVoiceMode: "natural",
     lastVoiceMode: "natural"
   };
 
   /**
    * Affiche un message dans la bannière de statut.
+   * Bascule automatiquement vers role="alert" / aria-live="assertive" en cas d'erreur.
    * @param {'loading'|'success'|'error'} type
    * @param {string} message
    */
   function afficherStatut(type, message) {
     if (!statusContainer || !statusIcon || !statusText) return;
     statusContainer.className = `mvs-status-banner mvs-status-${type}`;
+    statusContainer.setAttribute("role", type === "error" ? "alert" : "status");
+    statusContainer.setAttribute("aria-live", type === "error" ? "assertive" : "polite");
     statusContainer.classList.remove("mvs-hidden");
 
     if (type === "loading") statusIcon.textContent = "⏳";
@@ -138,6 +145,37 @@ document.addEventListener("DOMContentLoaded", async () => {
   }
 
   /**
+   * Compte les termes uniques non vides saisis avant troncature à 1 000.
+   * @param {string} texte
+   * @returns {number}
+   */
+  function compterTermesUniquesVocabulaire(texte) {
+    if (typeof texte !== "string" || !texte.trim()) return 0;
+    const vus = new Set();
+    for (const element of texte.split(/[\r\n,;]+/)) {
+      const terme = element.trim();
+      if (terme) vus.add(terme.toLowerCase());
+    }
+    return vus.size;
+  }
+
+  /**
+   * Met à jour le compteur et l'alerte de plafond du vocabulaire personnalisé Gemini.
+   */
+  function actualiserCompteurVocabulaire() {
+    if (!textareaGeminiVocab || !vocabCounter) return;
+    const max = (globalThis.MVSProviders && globalThis.MVSProviders.MAX_TERMES_VOCABULAIRE_GEMINI) || 1000;
+    const nbUniques = compterTermesUniquesVocabulaire(textareaGeminiVocab.value);
+    const depassement = nbUniques > max;
+
+    vocabCounter.textContent = `${nbUniques} / ${max}`;
+    vocabCounter.classList.toggle("is-limit", depassement);
+    if (vocabWarning) {
+      vocabWarning.classList.toggle("mvs-hidden", !depassement);
+    }
+  }
+
+  /**
    * Collecte la configuration actuelle saisie dans le formulaire.
    * @returns {typeof DEFAUTS}
    */
@@ -145,16 +183,19 @@ document.addEventListener("DOMContentLoaded", async () => {
     return {
       provider: selectProvider.value,
       geminiApiKey: inputGeminiKey.value.trim(),
-      geminiModel: selectGeminiModel.value,
+      geminiModel: globalThis.MVSProviders && typeof globalThis.MVSProviders.normaliserModeleGemini === "function"
+        ? globalThis.MVSProviders.normaliserModeleGemini(selectGeminiModel.value, "gemini-transcribe-live-1")
+        : selectGeminiModel.value,
+      geminiCustomVocabulary: globalThis.MVSProviders && typeof globalThis.MVSProviders.normaliserVocabulaireGemini === "function"
+        ? globalThis.MVSProviders.normaliserVocabulaireGemini(textareaGeminiVocab ? textareaGeminiVocab.value : "")
+        : [],
       mistralApiKey: inputMistralKey ? inputMistralKey.value.trim() : "",
       mistralModel: selectMistralModel
         ? (globalThis.MVSProviders ? globalThis.MVSProviders.normaliserModeleMistral(selectMistralModel.value) : selectMistralModel.value)
-        : "voxtral-small-transcribe-latest",
+        : "voxtral-small-transcribe-3-0",
       localSttUrl: inputLocalSttUrl.value.trim() || "http://localhost:8000",
       localSttModel: inputLocalSttModel.value.trim() || "whisper-1",
-      caretGemEnabled: switchCaretGem ? switchCaretGem.checked : false,
-      voiceModePolicy: "default",
-      defaultVoiceMode: "natural"
+      caretGemEnabled: switchCaretGem ? switchCaretGem.checked : false
     };
   }
 
@@ -194,20 +235,29 @@ document.addEventListener("DOMContentLoaded", async () => {
     const origines = globalThis.MVSProviders.obtenirPatternsOrigines
       ? globalThis.MVSProviders.obtenirPatternsOrigines(config.provider, config)
       : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)];
+    const originesValides = (Array.isArray(origines) ? origines : []).filter(Boolean);
+    if (originesValides.length === 0) {
+      permissionBanner.classList.add("mvs-hidden");
+      return;
+    }
 
     try {
       if (api && api.permissions && api.permissions.contains) {
-        const accorde = await api.permissions.contains({ origins: origines });
+        const accorde = await api.permissions.contains({ origins: originesValides });
         if (!accorde) {
-          permissionDomainCode.textContent = origines.join(", ");
+          permissionDomainCode.textContent = originesValides.join(", ");
           permissionBanner.classList.remove("mvs-hidden");
           return;
         }
+        permissionBanner.classList.add("mvs-hidden");
+        return;
       }
-    } catch {
-      /* Ignorer */
+    } catch (err) {
+      if (DEBUG) console.warn("[MagicVoiceScriber] Erreur permissions.contains :", err);
     }
-    permissionBanner.classList.add("mvs-hidden");
+    // Comportement fail-closed : afficher la bannière si le contrôle échoue ou est indisponible
+    permissionDomainCode.textContent = originesValides.join(", ");
+    permissionBanner.classList.remove("mvs-hidden");
   }
 
   /**
@@ -235,13 +285,21 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     selectProvider.value = cfg.provider;
     inputGeminiKey.value = cfg.geminiApiKey || "";
-    selectGeminiModel.value = cfg.geminiModel || "gemini-3.5-transcribe-live";
+    selectGeminiModel.value = globalThis.MVSProviders && typeof globalThis.MVSProviders.normaliserModeleGemini === "function"
+      ? globalThis.MVSProviders.normaliserModeleGemini(cfg.geminiModel, "gemini-transcribe-live-1")
+      : (cfg.geminiModel || "gemini-transcribe-live-1");
+    if (textareaGeminiVocab) {
+      textareaGeminiVocab.value = Array.isArray(cfg.geminiCustomVocabulary)
+        ? cfg.geminiCustomVocabulary.join("\n")
+        : "";
+      actualiserCompteurVocabulaire();
+    }
 
     if (inputMistralKey) inputMistralKey.value = cfg.mistralApiKey || "";
     if (selectMistralModel) {
       const modeleNormalise = globalThis.MVSProviders
         ? globalThis.MVSProviders.normaliserModeleMistral(cfg.mistralModel)
-        : (cfg.mistralModel || "voxtral-small-transcribe-latest");
+        : (cfg.mistralModel || "voxtral-small-transcribe-3-0");
       selectMistralModel.value = modeleNormalise;
     }
 
@@ -260,23 +318,30 @@ document.addEventListener("DOMContentLoaded", async () => {
   // ── Événements de Changement de Fournisseur ──────────────────────────────
   selectProvider.addEventListener("change", actualiserVisibiliteFournisseur);
   inputLocalSttUrl.addEventListener("input", verifierPermissionOrigine);
+  if (textareaGeminiVocab) {
+    textareaGeminiVocab.addEventListener("input", actualiserCompteurVocabulaire);
+  }
 
   // ── Autorisation Réseau 1-Clic ─────────────────────────────────────────────
   if (btnGrantPermission) {
     btnGrantPermission.addEventListener("click", async () => {
       const config = lireConfigFormulaire();
-      const origines = globalThis.MVSProviders.obtenirPatternsOrigines
+      const origines = (globalThis.MVSProviders.obtenirPatternsOrigines
         ? globalThis.MVSProviders.obtenirPatternsOrigines(config.provider, config)
-        : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)];
+        : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)]).filter(Boolean);
+      let accorde = false;
       try {
-        if (api.permissions && api.permissions.request) {
-          const accorde = await api.permissions.request({ origins: origines });
-          if (accorde) {
-            permissionBanner.classList.add("mvs-hidden");
-          }
+        if (origines.length > 0 && api.permissions && api.permissions.request) {
+          accorde = Boolean(await api.permissions.request({ origins: origines }));
         }
-      } catch {
-        /* Ignorer */
+      } catch (err) {
+        if (DEBUG) console.warn("[MagicVoiceScriber] Erreur permissions.request :", err);
+        accorde = false;
+      }
+      if (accorde) {
+        permissionBanner.classList.add("mvs-hidden");
+      } else {
+        afficherStatut("error", t("statusPermissionDenied"));
       }
     });
   }
@@ -285,17 +350,23 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (btnTest) {
     btnTest.addEventListener("click", async () => {
       const config = lireConfigFormulaire();
-      const origines = globalThis.MVSProviders.obtenirPatternsOrigines
+      const origines = (globalThis.MVSProviders.obtenirPatternsOrigines
         ? globalThis.MVSProviders.obtenirPatternsOrigines(config.provider, config)
-        : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)];
+        : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)]).filter(Boolean);
 
-      try {
-        if (api.permissions && api.permissions.request) {
-          await api.permissions.request({ origins: origines });
-          await verifierPermissionOrigine();
+      if (origines.length > 0 && api.permissions && api.permissions.request) {
+        let accorde = false;
+        try {
+          accorde = Boolean(await api.permissions.request({ origins: origines }));
+        } catch (err) {
+          if (DEBUG) console.warn("[MagicVoiceScriber] Erreur permissions.request (test) :", err);
+          accorde = false;
         }
-      } catch {
-        /* Ignorer */
+        await verifierPermissionOrigine();
+        if (!accorde) {
+          afficherStatut("error", t("statusPermissionDenied"));
+          return;
+        }
       }
 
       afficherStatut("loading", t("statusTesting"));
@@ -324,36 +395,51 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (btnOpenSetup) {
     btnOpenSetup.addEventListener("click", () => {
       if (api && api.runtime && typeof api.runtime.sendMessage === "function") {
-        api.runtime.sendMessage({ action: "openSetup" });
+        api.runtime.sendMessage({ action: "openSetup" }).catch((err) => {
+          if (DEBUG) console.warn("[MagicVoiceScriber] Erreur ouverture assistant :", err);
+        });
       } else {
         const urlSetup = api.runtime.getURL("setup/setup.html");
-        window.open(urlSetup, "_blank");
+        window.open(urlSetup, "_blank", "noopener,noreferrer");
       }
     });
   }
 
   // ── Sauvegarde des Paramètres ──────────────────────────────────────────────
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const config = lireConfigFormulaire();
-    const origines = globalThis.MVSProviders.obtenirPatternsOrigines
-      ? globalThis.MVSProviders.obtenirPatternsOrigines(config.provider, config)
-      : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)];
+  if (form) {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const config = lireConfigFormulaire();
+      const origines = (globalThis.MVSProviders.obtenirPatternsOrigines
+        ? globalThis.MVSProviders.obtenirPatternsOrigines(config.provider, config)
+        : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)]).filter(Boolean);
 
-    try {
-      if (api.permissions && api.permissions.request) {
-        await api.permissions.request({ origins: origines });
+      let permissionAccordee = true;
+      if (origines.length > 0 && api.permissions && api.permissions.request) {
+        try {
+          permissionAccordee = Boolean(await api.permissions.request({ origins: origines }));
+        } catch (err) {
+          if (DEBUG) console.warn("[MagicVoiceScriber] Erreur permissions.request (sauvegarde) :", err);
+          permissionAccordee = false;
+        }
         await verifierPermissionOrigine();
       }
-    } catch {
-      /* Ignorer */
-    }
 
-    try {
-      await api.storage.local.set(config);
-      afficherStatut("success", t("statusSaved"));
-    } catch {
-      afficherStatut("error", t("errorServiceUnavailable"));
-    }
-  });
+      try {
+        await api.storage.local.set(config);
+        if (textareaGeminiVocab) {
+          textareaGeminiVocab.value = config.geminiCustomVocabulary.join("\n");
+          actualiserCompteurVocabulaire();
+        }
+        // Ne jamais afficher statusSaved si la permission d'hôte a été refusée
+        if (permissionAccordee) {
+          afficherStatut("success", t("statusSaved"));
+        } else {
+          afficherStatut("error", t("statusPermissionDenied"));
+        }
+      } catch {
+        afficherStatut("error", t("errorServiceUnavailable"));
+      }
+    });
+  }
 });

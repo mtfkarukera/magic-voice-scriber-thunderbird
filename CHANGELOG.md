@@ -3,6 +3,76 @@
 Toutes les modifications notables de ce projet sont documentées dans ce fichier.
 Le format est basé sur [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/) et ce projet adhère au [Semantic Versioning](https://semver.org/lang/fr/).
 
+## [1.5.0] - 2026-12-19
+
+### Migration Gemini Transcribe 1 & Vocabulaire Personnalisé (1 000 Termes)
+- **Mise à Niveau vers Gemini Transcribe 1 (`mvs-providers.js`, `background.js`, `options/`, `setup/`)** :
+  - Adoption des nouveaux modèles canoniques **`gemini-transcribe-live-1`** (WebSocket `BidiGenerateContent` temps réel, par défaut) et **`gemini-transcribe-1`** (REST `v1beta` en mode SMART), apportant ~30 % de gain de vitesse, une précision améliorée (WER 2,2 % / 2,6 %) et des tarifs API réduits (-37 % / -29 %).
+  - Ajout de la fonction `normaliserModeleGemini()` assurant la migration transparente et silencieuse des profils existants (`gemini-3.5-transcribe-live` / `gemini-3.5-transcribe`) stockés dans `browser.storage.local` sans interrompre le streaming Live.
+  - Journalisation détaillée des erreurs HTTP Gemini dans la console Gecko (sans jamais exposer la clé API).
+- **Vocabulaire Personnalisé Gemini (`options/`, `mvs-providers.js`, `background.js`)** :
+  - Nouveau champ multi-lignes dans les paramètres Google Gemini permettant de saisir jusqu'à **1 000 termes personnalisés** (noms propres, acronymes, vocabulaire métier), avec compteur temps réel (`0 / 1000`) et avertissement visuel en cas de dépassement.
+  - Nettoyage, déduplication insensible à la casse (casse d'origine préservée) et plafonnement strict via `normaliserVocabulaireGemini()`, avec injection conditionnelle dans `inputAudioTranscription.customVocabulary` (WebSocket) et `audioTranscriptionConfig.customVocabulary` (REST).
+- **Internationalisation & Tests (`_locales/`, `test/mvs.test.js`)** :
+  - Ajout et traduction des 4 nouvelles clés de vocabulaire personnalisé dans les 6 langues (`en`, `fr`, `es`, `pt`, `de`, `vi`) — complétées par les clés d'audit, de retouche et de notice macOS pour atteindre une parité stricte à 100 % (**190 clés**).
+  - Suite de tests unitaires enrichie et validée à 100 % (**37/37 tests passants**).
+
+### Retouche Vocale sur Sélection (`sourceText`) & Fiabilisation Gemini Live (`Piste 1 + Piste 2`)
+- **Fiabilisation Gemini Transcribe Live 1 (`background.js`, `compose/compose-injected.js`, `mvs-providers.js`)** :
+  - Suppression de l'ingestion de `serverContent.modelTurn` (source de refus conversationnels en anglais sur les tours vides).
+  - Remplacement cumulatif strict en mode `SMART` (`texteValideLive = segmentPropre` au lieu de concaténation), préservation des sauts de paragraphes en direct (`white-space: pre-wrap`) et délais de finalisation portés à `1 200 ms` / `6 000 ms`.
+  - Garde locale d'activité vocale (Noise Gate RMS `SEUIL_RMS_PAROLE = 0.006`, min. 2 trames actives) court-circuitant les enregistrements silencieux vers `{ success: true, text: "" }` (notice pilule `statusNoSpeech` dans la langue de l'utilisateur) et filtre anti-refus conversationnel sans `sourceText`.
+- **Retouche Vocale sur Sélection Google Gemini (`sourceText`, Option C)** :
+  - Capture de la sélection active dans le composeur (sans jamais envoyer le reste du mail ni la signature), validation UTF-8 stricte sans troncature (`30 KiB` Live / `64 KiB` REST, code `SELECTION_TOO_LONG`), injection dans `inputAudioTranscription.sourceText` / `audioTranscriptionConfig.sourceText`, remplacement propre préservant `Ctrl+Z`, et politique *Zero Data Loss* sur retour vide.
+  - Propagation de `sourceText` sur le repli REST (`wsDegraded`) et `retryLastTranscription`, avec purge RAM immédiate à la fin du cycle.
+- **Internationalisation (`_locales/{en,fr,es,pt,de,vi}/messages.json`)** :
+  - Ajout des clés `statusEditingSelection` et `errorSelectionTooLong` dans les 6 locales (parité stricte : **188 clés** avant ajout des 2 clés de notice macOS).
+
+### Unification Raccourci macOS (`MacCtrl+Shift+S` / `⌃⇧S`)
+- **Raccourci macOS (`manifest.json`, `compose/compose-injected.js`, `setup/`, `_locales/`)** : Passage de `Command+Shift+S` à `MacCtrl+Shift+S` (`⌃⇧S`) et retrait strict de `Option+Shift+S` (`e.altKey`) et `Command+Shift+S` (`e.metaKey`) sur macOS afin de libérer le caractère système `Σ` (`⌥⇧S`) tout en conservant `Alt+Shift+S` sur Windows/Linux.
+- **Notice contextuelle unique macOS & anti-rebond (`background.js`, `compose/compose-injected.js`, `_locales/`)** : Sur mise à jour depuis une version `< 1.5.0` sous macOS (sans nouvelle permission ni ouverture d'onglet, et uniquement si le raccourci `toggle-voice-scriber` n'a pas été personnalisé dans Thunderbird), affichage unique d'une notice non bloquante en bas à droite du Shadow DOM (acquittable via *Compris*, `✕`, `Échap` ou première dictée, synchronisée entre fenêtres via `storage.onChanged`, zéro interception de `⌘ + Maj + S`). Ajout d'un anti-rebond de `500 ms` sur `basculerActivationWidget()` entre `commands.onCommand` et `keydown`.
+- **Parité i18n** : Ajout des clés `macShortcutUpdateNotice` et `btnDismissNotice` dans les 6 locales (`en`, `fr`, `es`, `pt`, `de`, `vi` — **190 clés** paritaires).
+
+### Durcissement Accessibilité WCAG 2.1 AA / 1.4.11, UI, Locales & Documentation (Audit 360°)
+- **Palette & Contrastes (`options/options.css`, `setup/setup.css`, `setup/setup.js`)** :
+  - Unification des tokens `--mvs-brand-*` en thèmes clair (`#b44304` + `#fff`, hover `#9a3412`, succès `#047857`, warning `#b45309`, erreur `#b91c1c`) et sombre (`#f97316` + `#0f172a`, hover `#fb923c` + `#0f172a`, texte secondaire `#cbd5e1`, succès `#34d399`, erreur `#fca5a5`).
+  - Correction des contrastes de `.mvs-btn-primary`, `.mvs-btn-wizard`, `.mvs-btn-tutorial` (fond opaque `var(--setup-card-bg)`), `.completed .mvs-step-num`, `.mvs-api-status.success`/`.error`, `.mvs-result-pill` et des pistes de switches (`#64748b`, ≥ 3:1).
+  - Remplacement des couleurs inline dans `setup/setup.js` par des classes CSS sémantiques contrastées.
+  - Suppression de CSS mort dans `setup/setup.css`, remplacement de l'emoji `👁` par une icône SVG inline `aria-hidden="true"`, et retrait des commentaires trompeurs sur le Glassmorphism (grandes cartes tonales opaques).
+- **Mouvement Réduit & Accessibilité Clavier / Lecteurs d'écran (`options/`, `setup/`)** :
+  - Ajout de `@media (prefers-reduced-motion: reduce)`, conditionnement de `scrollTo` et remplacement de tous les `transition: all` par des propriétés explicites.
+  - Bascule de `#status-container`, `#api-test-status` et `#mic-status-text` en `role="alert"` / `aria-live="assertive"` en cas d'erreur.
+  - Ajout de `role="switch"` et retrait des doubles `<label>` / `aria-label` français codés en dur ; ajout de `aria-describedby` sur les champs d'aide.
+  - Préservation du nom accessible de `.mvs-step-label` sous `640px` (masquage `.mvs-sr-only` au lieu de `display: none`), focus déplacé sur le `h2` de chaque étape, `aria-current="step"` initial, avertissement `externalLinkNotice` sur les liens `_blank` (`rel="noopener noreferrer"`), retrait de `outline: none` et rétablissement de `:focus-visible`.
+  - Correction de l'affichage du raccourci dans `setup/setup.html` (`Alt + Shift + S`, macOS `Control + Shift + S`).
+- **Robustesse Assistant & Options (`options/options.js`, `setup/setup.js`)** :
+  - Respect du modèle Gemini sélectionné dans `setup/setup.js` (plus de forçage vers `gemini-transcribe-live-1`), cible exclusive `#mic-visualizer` pour le test micro, timeout Gecko #2080573 (`1,8 s`) avec coupure des flux tardifs, timeout `AudioContext.resume()`, négociation sûre `mimeType` de `MediaRecorder` et timeout borné sur `.stop()` avec garde d'annulation.
+  - Dans `options/options.js`, comportement fail-closed sur `permissions.contains`, refus explicite (sans `statusSaved`) si `permissions.request` est rejeté, `.catch()` sur `openSetup`, garde null `form` et préservation de `voiceModePolicy`.
+  - Isolation stricte dans `setup/setup.js` (`geminiApiKey` non envoyé hors fournisseur Gemini).
+- **Internationalisation (`_locales/{en,fr,es,pt,de,vi}/messages.json`)** :
+  - Remplacement de `Google Gemini 3.5` par `Google Gemini Transcribe 1` dans `smartExplanationText` (6 locales).
+  - Alignement de `providerOptionLocal`, `helpLocalMode` et `helpProviderLocal` sur le STT Whisper local 1-passe.
+  - Ajout de 5 clés dans les 6 locales (186 clés à cette étape, puis 188 et **190 clés** en clôture v1.5.0) : `statusNoSpeech`, `externalLinkNotice`, `btnToggleVisibility`, `stepperAriaLabel`, `statusPermissionDenied`.
+- **Sécurité, Vie Privée & Gouvernance Documentaire** :
+  - Mise à jour synchrone de `PRIVACY_POLICY.md`, `submission_kit.md` (strictement zéro émoji, remplacement des alias `voxtral-mini-latest` / `-latest` par les checkpoints `3-0`, documentation de `data_collection_permissions: ["personalCommunications"]`, `clipboardWrite`, `optional_host_permissions` localhost sans `*://*/*`, conservation RAM uniquement sur erreur et stockage BYOK local), `AGENTS.md`, `ARCHITECTURE.md`, `README.md` et `CONTRIBUTING.md`.
+
+---
+
+## [1.4.5] - 2026-10-28
+
+### Correctif Identifiants Canoniques Voxtral 3 & Observabilité Réseau
+- **Bascule vers les Identifiants Canoniques 3.0** :
+  - Utilisation des checkpoints officiels `voxtral-small-transcribe-3-0` (par défaut) et `voxtral-mini-transcribe-3-0` sur l'endpoint `POST /v1/audio/transcriptions` de Mistral AI.
+  - Résolution du rejet HTTP 400 provoqué par les alias flottants `-latest` en environnement de transcription de production.
+- **Rétro-Compatibilité Automatique (`normaliserModeleMistral`)** :
+  - Migration transparente en mémoire des configurations existantes (`voxtral-small-transcribe-latest`, `voxtral-mini-transcribe-latest`, `voxtral-mini-latest`, `voxtral-*-3`) vers les checkpoints canoniques `3-0` sans action requise de l'utilisateur.
+- **Observabilité & Journalisation Console** :
+  - Extraction du statut HTTP et du corps de réponse détaillé retourné par Mistral en cas d'anomalie réseau avec consignation explicite dans la console Gecko (`[MagicVoiceScriber] Erreur API Mistral audio/transcriptions`).
+  - Fin du masquage silencieux des erreurs sous le code générique `SERVICE_UNAVAILABLE`.
+- **Validation Complète** : Suite de tests unitaires `test/mvs.test.js` validée à 100 % (25/25).
+
+---
+
 ## [1.4.4] - 2026-10-28
 
 ### Intégration Mistral Voxtral 3 & Sélecteur de Modèles REST 1-Passe

@@ -3,10 +3,10 @@
  * ═══════════════════════════════════════════════════════════════════════════════════
  *
  * Responsabilités :
- *   1. Guider l'utilisateur pas-à-pas à travers un stepper interactif (4 étapes)
+ *   1. Guider l'utilisateur pas-à-pas à travers un stepper interactif (5 étapes)
  *   2. Diagnostiquer l'accès microphone avec visualiseur 5 barres en direct et détection de silence Linux Snap
  *   3. Offrir la copie double-détente sécurisée pour les préférences et commandes système
- *   4. Valider en 1 clic la connexion aux APIs d'IA (Gemini, Mistral, Groq, OpenAI, Local)
+ *   4. Valider en 1 clic la connexion aux APIs d'IA (Gemini, Mistral Voxtral 3, Whisper Local)
  *   5. Enregistrer les préférences globales dans browser.storage.local
  *
  * Auteur : MTF Karukera
@@ -55,6 +55,71 @@ function appliquerI18n() {
     const msg = t(cle);
     if (msg) el.setAttribute("title", msg);
   });
+
+  document.querySelectorAll("[data-i18n-aria-label]").forEach((el) => {
+    const cle = el.getAttribute("data-i18n-aria-label");
+    const msg = t(cle);
+    if (msg) el.setAttribute("aria-label", msg);
+  });
+}
+
+/**
+ * Demande l'accès au microphone avec timeout Gecko #2080573 (1,8 s)
+ * et coupe immédiatement tout flux tardif orphelin.
+ * @param {number} delaiMs
+ * @returns {Promise<MediaStream>}
+ */
+async function obtenirFluxMicroAvecTimeout(delaiMs = 1800) {
+  let idTimeout = null;
+  let promesseMic = null;
+  try {
+    promesseMic = navigator.mediaDevices.getUserMedia({ audio: true });
+    const promesseDelai = new Promise((_, reject) => {
+      idTimeout = setTimeout(() => {
+        reject(new Error("MIC_PREF_REQUIRED"));
+      }, delaiMs);
+    });
+    const flux = await Promise.race([promesseMic, promesseDelai]);
+    if (idTimeout) clearTimeout(idTimeout);
+    return flux;
+  } catch (err) {
+    if (idTimeout) clearTimeout(idTimeout);
+    if (promesseMic) {
+      promesseMic
+        .then((fluxTardif) => {
+          if (fluxTardif) {
+            fluxTardif.getTracks().forEach((piste) => {
+              try {
+                piste.stop();
+              } catch {
+                /* Ignorer */
+              }
+            });
+          }
+        })
+        .catch(() => {});
+    }
+    throw err;
+  }
+}
+
+/**
+ * Reprend un AudioContext suspendu avec délai borné pour éviter tout blocage.
+ * @param {AudioContext} ctx
+ * @param {number} delaiMs
+ * @returns {Promise<void>}
+ */
+async function reprendreAudioContextAvecTimeout(ctx, delaiMs = 1500) {
+  if (!ctx || ctx.state !== "suspended") return;
+  let idTimeout = null;
+  try {
+    const promesseDelai = new Promise((_, reject) => {
+      idTimeout = setTimeout(() => reject(new Error("AUDIO_CTX_TIMEOUT")), delaiMs);
+    });
+    await Promise.race([ctx.resume(), promesseDelai]);
+  } finally {
+    if (idTimeout) clearTimeout(idTimeout);
+  }
 }
 
 /**
@@ -118,8 +183,8 @@ function blobVersBase64(blob) {
 
 document.addEventListener("DOMContentLoaded", async () => {
   if (api && api.i18n && typeof api.i18n.getUILanguage === "function") {
-    const lang = api.i18n.getUILanguage().slice(0, 2);
-    document.documentElement.lang = lang;
+    const langUi = api.i18n.getUILanguage();
+    document.documentElement.lang = (typeof langUi === "string" && langUi.split(/[-_]/)[0]) || "en";
   }
   appliquerI18n();
 
@@ -184,7 +249,18 @@ document.addEventListener("DOMContentLoaded", async () => {
       }
     });
 
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    // Déplacer le focus sur le titre h2 de l'étape affichée pour l'accessibilité clavier
+    const panneauActif = panels[numero];
+    if (panneauActif) {
+      const titreEtape = panneauActif.querySelector("h2");
+      if (titreEtape) {
+        titreEtape.setAttribute("tabindex", "-1");
+        titreEtape.focus({ preventScroll: true });
+      }
+    }
+
+    const reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "auto" : "smooth" });
   }
 
   // Écouteurs des boutons "Suivant" et "Retour"
@@ -251,7 +327,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (osIcon) osIcon.textContent = "🍏";
     if (osNameLabel) osNameLabel.textContent = "Système macOS détecté";
     if (osDetailText) osDetailText.textContent = "Apple Silicon ou Intel";
-    if (setupShortcutBadge) setupShortcutBadge.textContent = "⌘ + Shift + S";
+    if (setupShortcutBadge) setupShortcutBadge.textContent = "⌃ + Shift + S";
   } else if (platformOS === "win") {
     if (osIcon) osIcon.textContent = "🪟";
     if (osNameLabel) osNameLabel.textContent = "Système Windows détecté";
@@ -301,7 +377,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   const btnTestMic = document.getElementById("btn-test-mic");
   const micStatusText = document.getElementById("mic-status-text");
-  const waveformBars = document.querySelectorAll(".mvs-waveform-bar");
+  const waveformBars = document.querySelectorAll("#mic-visualizer .mvs-waveform-bar");
 
   function definirContenuBoutonMicro(btn, icone, texte) {
     if (!btn) return;
@@ -314,12 +390,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     btn.replaceChildren(spanIcone, spanTexte);
   }
 
-  function definirStatutMicro(element, titre, sousTitre, couleur) {
+  function definirStatutMicro(element, titre, sousTitre, etat) {
     if (!element) return;
     element.replaceChildren();
+    element.setAttribute("role", etat === "error" ? "alert" : "status");
+    element.setAttribute("aria-live", etat === "error" ? "assertive" : "polite");
     if (titre) {
       const s = document.createElement("strong");
-      if (couleur) s.style.color = couleur;
+      s.className = etat === "success"
+        ? "mvs-mic-status-title is-success"
+        : etat === "error"
+          ? "mvs-mic-status-title is-error"
+          : "mvs-mic-status-title";
       s.textContent = titre;
       element.appendChild(s);
     }
@@ -369,12 +451,10 @@ document.addEventListener("DOMContentLoaded", async () => {
     testAudioStartTime = Date.now();
 
     try {
-      testAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      testAudioStream = await obtenirFluxMicroAvecTimeout(1800);
       const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
       testAudioCtx = new AudioCtxClass();
-      if (testAudioCtx.state === "suspended") {
-        await testAudioCtx.resume();
-      }
+      await reprendreAudioContextAvecTimeout(testAudioCtx, 1500);
 
       const sourceNode = testAudioCtx.createMediaStreamSource(testAudioStream);
       testAudioAnalyser = testAudioCtx.createAnalyser();
@@ -417,7 +497,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 micStatusText,
                 "⚠️ Silence absolu détecté sous Linux.",
                 "Si vous utilisez Thunderbird Snap, le paquet bloque le micro. Basculez en version .deb.",
-                "#ef4444"
+                "error"
               );
               if (linuxSnapAlert) linuxSnapAlert.classList.remove("mvs-hidden");
             } else {
@@ -430,7 +510,7 @@ document.addEventListener("DOMContentLoaded", async () => {
               micStatusText,
               "Microphone parfaitement opérationnel ✓",
               "Signal audio capté avec succès !",
-              "#10b981"
+              "success"
             );
           }
         }
@@ -441,7 +521,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         micStatusText,
         "Impossible d'accéder au microphone.",
         "Vérifiez la préférence media.navigator.permission.disabled ci-dessous.",
-        "#ef4444"
+        "error"
       );
       arreterTestMicro();
     } finally {
@@ -472,25 +552,57 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   const btnTestApi = document.getElementById("btn-test-api");
   const apiTestStatus = document.getElementById("api-test-status");
+  let geminiModelCharge = "gemini-transcribe-live-1";
 
-  function construireConfigActive(modeleGemini = "gemini-3.5-transcribe-live") {
+  function definirStatutApi(type, message) {
+    if (!apiTestStatus) return;
+    apiTestStatus.textContent = message;
+    apiTestStatus.className = type ? `mvs-api-status ${type}` : "mvs-api-status";
+    apiTestStatus.setAttribute("role", type === "error" ? "alert" : "status");
+    apiTestStatus.setAttribute("aria-live", type === "error" ? "assertive" : "polite");
+  }
+
+  async function demanderPermissionFournisseur(config) {
+    if (!globalThis.MVSProviders || !api || !api.permissions || !api.permissions.request) {
+      return true;
+    }
+    const origines = (globalThis.MVSProviders.obtenirPatternsOrigines
+      ? globalThis.MVSProviders.obtenirPatternsOrigines(config.provider, config)
+      : [globalThis.MVSProviders.obtenirPatternOrigine(config.provider, config)]).filter(Boolean);
+    if (origines.length === 0) return true;
+    try {
+      return Boolean(await api.permissions.request({ origins: origines }));
+    } catch (err) {
+      if (DEBUG) console.warn("[Setup] Erreur permissions.request :", err);
+      return false;
+    }
+  }
+
+  function construireConfigActive(modeleGeminiForce) {
     const provider = selectProvider ? selectProvider.value : "gemini";
-    const config = {
-      provider,
-      geminiApiKey: inputGeminiKey ? inputGeminiKey.value.trim() : "",
-      geminiModel: modeleGemini
-    };
+    if (provider === "gemini") {
+      return {
+        provider,
+        geminiApiKey: inputGeminiKey ? inputGeminiKey.value.trim() : "",
+        geminiModel: modeleGeminiForce || geminiModelCharge
+      };
+    }
 
     if (provider === "mistral") {
-      config.mistralApiKey = inputMistralKey ? inputMistralKey.value.trim() : "";
-      config.mistralModel = selectMistralModel
-        ? (globalThis.MVSProviders ? globalThis.MVSProviders.normaliserModeleMistral(selectMistralModel.value) : selectMistralModel.value)
-        : "voxtral-small-transcribe-latest";
-    } else if (provider === "local") {
-      config.localSttUrl = inputLocalUrl && inputLocalUrl.value.trim() ? inputLocalUrl.value.trim() : "http://localhost:8000";
-      config.localSttModel = "whisper-1";
+      return {
+        provider,
+        mistralApiKey: inputMistralKey ? inputMistralKey.value.trim() : "",
+        mistralModel: selectMistralModel
+          ? (globalThis.MVSProviders ? globalThis.MVSProviders.normaliserModeleMistral(selectMistralModel.value) : selectMistralModel.value)
+          : "voxtral-small-transcribe-3-0"
+      };
     }
-    return config;
+
+    return {
+      provider: "local",
+      localSttUrl: inputLocalUrl && inputLocalUrl.value.trim() ? inputLocalUrl.value.trim() : "http://localhost:8000",
+      localSttModel: "whisper-1"
+    };
   }
 
   // Masquer / afficher mot de passe
@@ -515,10 +627,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (panelMistral) panelMistral.classList.toggle("mvs-hidden", val !== "mistral");
     if (panelLocal) panelLocal.classList.toggle("mvs-hidden", val !== "local");
 
-    if (apiTestStatus) {
-      apiTestStatus.textContent = "";
-      apiTestStatus.className = "mvs-api-status";
-    }
+    definirStatutApi("", "");
   }
 
   if (selectProvider) {
@@ -530,6 +639,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     const configExistante = await api.storage.local.get([
       "provider",
       "geminiApiKey",
+      "geminiModel",
       "mistralApiKey",
       "mistralModel",
       "localSttUrl",
@@ -542,13 +652,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (configExistante.geminiApiKey && inputGeminiKey) {
       inputGeminiKey.value = configExistante.geminiApiKey;
     }
+    if (configExistante.geminiModel) {
+      geminiModelCharge = globalThis.MVSProviders && typeof globalThis.MVSProviders.normaliserModeleGemini === "function"
+        ? globalThis.MVSProviders.normaliserModeleGemini(configExistante.geminiModel, "gemini-transcribe-live-1")
+        : configExistante.geminiModel;
+    }
     if (configExistante.mistralApiKey && inputMistralKey) {
       inputMistralKey.value = configExistante.mistralApiKey;
     }
     if (selectMistralModel) {
       const modeleNormalise = globalThis.MVSProviders
         ? globalThis.MVSProviders.normaliserModeleMistral(configExistante.mistralModel)
-        : (configExistante.mistralModel || "voxtral-small-transcribe-latest");
+        : (configExistante.mistralModel || "voxtral-small-transcribe-3-0");
       selectMistralModel.value = modeleNormalise;
     }
     if (configExistante.localSttUrl && inputLocalUrl) {
@@ -565,12 +680,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Test de connexion direct
   if (btnTestApi) {
     btnTestApi.addEventListener("click", async () => {
-      if (apiTestStatus) {
-        apiTestStatus.textContent = "Vérification en cours…";
-        apiTestStatus.className = "mvs-api-status";
+      const configTest = construireConfigActive();
+      const permissionAccordee = await demanderPermissionFournisseur(configTest);
+      if (!permissionAccordee) {
+        definirStatutApi("error", t("statusPermissionDenied"));
+        return;
       }
 
-      const configTest = construireConfigActive("gemini-3.5-transcribe-live");
+      definirStatutApi("", t("statusTesting"));
 
       try {
         let res;
@@ -581,22 +698,15 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
 
         if (res && res.success) {
-          if (apiTestStatus) {
-            apiTestStatus.textContent = "Connexion réussie ✓ Prêt à l'emploi";
-            apiTestStatus.className = "mvs-api-status success";
-          }
+          definirStatutApi("success", t("statusTestSuccess"));
         } else {
-          const detail = res && res.message ? res.message : "Vérifiez votre clé d'API";
-          if (apiTestStatus) {
-            apiTestStatus.textContent = `Échec de connexion : ${detail}`;
-            apiTestStatus.className = "mvs-api-status error";
-          }
+          const code = (res && (res.message || res.error)) || "SERVICE_UNAVAILABLE";
+          const detail = code === "UNAUTHORIZED" ? t("errorUnauthorized") : code;
+          definirStatutApi("error", `${t("statusTestFailed")} ${detail}`);
         }
       } catch (errApi) {
-        if (apiTestStatus) {
-          apiTestStatus.textContent = `Erreur réseau : ${errApi.message || "Impossible de joindre le service"}`;
-          apiTestStatus.className = "mvs-api-status error";
-        }
+        if (DEBUG) console.warn("[Setup] Erreur test API :", errApi);
+        definirStatutApi("error", `${t("statusTestFailed")} ${t("errorNetwork")}`);
       }
     });
   }
@@ -617,6 +727,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   let demoMediaRecorder = null;
   let demoAudioChunks = [];
   let demoIsRecording = false;
+  let demoAnnulationEnCours = false;
 
   const btnDemoRecord = document.getElementById("btn-demo-record");
   const demoStatusText = document.getElementById("demo-status-text");
@@ -626,6 +737,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   function arreterEnregistrementDemo(annuler = false) {
     demoIsRecording = false;
+    if (annuler) demoAnnulationEnCours = true;
     if (demoAudioInterval) {
       clearInterval(demoAudioInterval);
       demoAudioInterval = null;
@@ -633,7 +745,9 @@ document.addEventListener("DOMContentLoaded", async () => {
     if (demoMediaRecorder && demoMediaRecorder.state !== "inactive") {
       try {
         demoMediaRecorder.stop();
-      } catch {}
+      } catch {
+        /* Ignorer */
+      }
     }
     if (demoAudioStream) {
       demoAudioStream.getTracks().forEach((track) => track.stop());
@@ -683,33 +797,54 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
 
       if (demoMediaRecorder && demoMediaRecorder.state === "recording") {
-        demoMediaRecorder.addEventListener("stop", async () => {
-          await traiterAudioDemo();
-        }, { once: true });
-        try {
-          demoMediaRecorder.stop();
-        } catch {
-          await traiterAudioDemo();
-        }
+        const recorderCible = demoMediaRecorder;
+        let idTimeoutStop = null;
+        await new Promise((resolve) => {
+          const finir = () => {
+            if (idTimeoutStop) clearTimeout(idTimeoutStop);
+            resolve();
+          };
+          recorderCible.addEventListener("stop", finir, { once: true });
+          idTimeoutStop = setTimeout(finir, 1500);
+          try {
+            recorderCible.stop();
+          } catch {
+            finir();
+          }
+        });
+        if (demoAnnulationEnCours || etapeCourante !== 4) return;
+        await traiterAudioDemo();
       } else {
+        if (demoAnnulationEnCours || etapeCourante !== 4) return;
         await traiterAudioDemo();
       }
       return;
     }
 
     demoDemarrageEnCours = true;
+    demoAnnulationEnCours = false;
     // Réinitialisation de la zone de résultat
     if (demoResultBox) demoResultBox.classList.add("mvs-hidden");
     if (demoResultContent) demoResultContent.textContent = "";
     demoAudioChunks = [];
 
     try {
-      demoAudioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Demander la permission d'hôte (ex. localhost) depuis ce geste utilisateur avant l'enregistrement
+      const configDemoPerm = construireConfigActive("gemini-transcribe-1");
+      const permissionAccordee = await demanderPermissionFournisseur(configDemoPerm);
+      if (!permissionAccordee) {
+        if (demoStatusText) demoStatusText.textContent = t("statusPermissionDenied");
+        return;
+      }
+
+      demoAudioStream = await obtenirFluxMicroAvecTimeout(1800);
+      if (etapeCourante !== 4) {
+        arreterEnregistrementDemo(true);
+        return;
+      }
       const AudioCtxClass = window.AudioContext || window.webkitAudioContext;
       demoAudioCtx = new AudioCtxClass();
-      if (demoAudioCtx.state === "suspended") {
-        await demoAudioCtx.resume();
-      }
+      await reprendreAudioContextAvecTimeout(demoAudioCtx, 1500);
 
       const sourceNode = demoAudioCtx.createMediaStreamSource(demoAudioStream);
       demoAudioAnalyser = demoAudioCtx.createAnalyser();
@@ -733,9 +868,9 @@ document.addEventListener("DOMContentLoaded", async () => {
         });
       }, 70);
 
-      // Initialisation du MediaRecorder
-      let mime = "audio/webm";
-      if (typeof MediaRecorder !== "undefined") {
+      // Négociation du type MIME avec repli sûr si le codec détecté n'est pas supporté
+      let mime = "";
+      if (typeof MediaRecorder !== "undefined" && typeof MediaRecorder.isTypeSupported === "function") {
         if (MediaRecorder.isTypeSupported("audio/webm;codecs=opus")) {
           mime = "audio/webm;codecs=opus";
         } else if (MediaRecorder.isTypeSupported("audio/webm")) {
@@ -745,7 +880,13 @@ document.addEventListener("DOMContentLoaded", async () => {
         }
       }
 
-      demoMediaRecorder = new MediaRecorder(demoAudioStream, { mimeType: mime });
+      try {
+        demoMediaRecorder = mime
+          ? new MediaRecorder(demoAudioStream, { mimeType: mime })
+          : new MediaRecorder(demoAudioStream);
+      } catch {
+        demoMediaRecorder = new MediaRecorder(demoAudioStream);
+      }
       demoMediaRecorder.onerror = (e) => {
         if (DEBUG) console.warn("[Setup] Erreur MediaRecorder démo :", e);
         arreterEnregistrementDemo(true);
@@ -807,7 +948,7 @@ document.addEventListener("DOMContentLoaded", async () => {
     try {
       const base64Audio = await blobVersBase64(blobFinal);
       const voiceMode = "natural";
-      const configDemo = construireConfigActive("gemini-3.5-transcribe");
+      const configDemo = construireConfigActive("gemini-transcribe-1");
 
       let resultat;
       if (globalThis.MVSProviders) {
@@ -863,21 +1004,36 @@ document.addEventListener("DOMContentLoaded", async () => {
   // ═════════════════════════════════════════════════════════════════════════
 
   const btnFinish = document.getElementById("btn-finish-setup");
+  const setupFinishStatus = document.getElementById("setup-finish-status");
   if (btnFinish) {
     btnFinish.addEventListener("click", async () => {
+      if (setupFinishStatus) {
+        setupFinishStatus.textContent = "";
+        setupFinishStatus.className = "mvs-api-status mvs-hidden";
+      }
       btnFinish.disabled = true;
       btnFinish.textContent = "Enregistrement en cours…";
 
       const configSauvegarde = {
-        ...construireConfigActive("gemini-3.5-transcribe-live"),
-        caretGemEnabled: switchCaretGem ? switchCaretGem.checked : false,
-        defaultVoiceMode: "natural",
-        lastVoiceMode: "natural",
-        voiceModePolicy: "default"
+        ...construireConfigActive(),
+        caretGemEnabled: switchCaretGem ? switchCaretGem.checked : false
       };
+
+      const permissionAccordee = await demanderPermissionFournisseur(configSauvegarde);
 
       try {
         await api.storage.local.set(configSauvegarde);
+        if (!permissionAccordee) {
+          btnFinish.disabled = false;
+          btnFinish.textContent = t("btnFinishSetup") || "Enregistrer et commencer à dicter ✓";
+          if (setupFinishStatus) {
+            setupFinishStatus.textContent = t("statusPermissionDenied");
+            setupFinishStatus.className = "mvs-api-status error";
+            setupFinishStatus.setAttribute("role", "alert");
+            setupFinishStatus.setAttribute("aria-live", "assertive");
+          }
+          return;
+        }
         btnFinish.textContent = "Configuration enregistrée ✓";
 
         // Fermer l'onglet après 800 ms

@@ -2,8 +2,8 @@
 #
 # Magic Voice Scriber — Packaging reproductible du XPI (Thunderbird MV3)
 # ══════════════════════════════════════════════════════════════════════
-# Produit  dist/magic-voice-scriber-<VERSION>.xpi
-# + lien   dist/magic-voice-scriber.xpi  → la dernière version
+# Produit  dist/magic-voice-scriber-thunderbird-<VERSION>.xpi
+# + lien   dist/magic-voice-scriber-thunderbird.xpi  → la dernière version
 #
 # Garde-fous de sécurité (user_global §6, §9, §12) :
 #   1. Interrompt la compilation si DEBUG = true est détecté dans le code source.
@@ -40,7 +40,7 @@ FILES=(
 )
 
 # ── 3. Garde-fou Anti-Leak : interdire DEBUG = true en production ───────────
-if grep -nE '(const|let|var)?[[:space:]]*DEBUG[[:space:]]*=[[:space:]]*true' background.js mvs-providers.js compose/compose-injected.js options/options.js setup/setup.js; then
+if grep -nE '(^|[^a-zA-Z0-9_])((const|let|var)[[:space:]]+|(window|globalThis)\.)?DEBUG[[:space:]]*=[[:space:]]*true([^a-zA-Z0-9_]|$)' background.js mvs-providers.js compose/compose-injected.js options/options.js setup/setup.js; then
   echo "❌ ABANDON : DEBUG = true détecté dans le code source. Repasser à false avant de packager." >&2
   exit 1
 fi

@@ -9,7 +9,7 @@
  * Caractéristiques :
  *   1. Bouton d'enregistrement rond flottant EN PERMANENCE à 10 px à droite du curseur (IDLE_FLOATING)
  *   2. Déploiement sur place en 1 clic vers la pilule complète (5 barres blanches animées, chrono, pause)
- *   3. Affichage des mots EN DIRECT au fur et à mesure de la parole (gemini-3.5-transcribe-live)
+ *   3. Affichage des mots EN DIRECT au fur et à mesure de la parole (gemini-transcribe-live-1)
  *   4. Sélecteur de Mode à 3 états (🎙️ / 👔 / 📋) réservé aux moteurs OpenAI/Tiers & Local (masqué pour Gemini SMART)
  *   5. Zéro perte de curseur (mousedown -> e.preventDefault()) et aide 1-clic pour la préférence micro Thunderbird
  *
@@ -29,11 +29,15 @@ const DEBUG = false;
 
   const api = globalThis.browser || globalThis.messenger;
   const DUREE_OPTIMALE_MAX_SEC = 300; // 5 minutes par segment optimal
+  const DELAI_ANTIREBOND_BASCULE_MS = 500; // Anti-rebond entre commands.onCommand et keydown local
 
   // ── État interne du widget flottant ───────────────────────────────────────
   // "IDLE_FLOATING" | "ONBOARDING" | "MIC_PREF_GUIDE" | "RECORDING" | "PAUSED" | "THINKING" | "DONE" | "ERROR"
   let etatCourant = "IDLE_FLOATING";
   let caretGemEnabled = false;
+  let shortcutKey = "S";
+  let noticeRaccourciMacVisible = false;
+  let horodatageDerniereBascule = 0;
   let fournisseurActif = "gemini";
   let modeVoixActif = "natural";
   let secondesEcoulees = 0;
@@ -43,14 +47,23 @@ const DEBUG = false;
   let ciblesBarres = [0.22, 0.35, 0.5, 0.35, 0.22];
   let hauteursBarres = [0.22, 0.35, 0.5, 0.35, 0.22];
   let dernierRangeCurseur = null;
+  let elementCibleActif = null;
   let timestampDerniereFrappeTexte = 0;
   let demarrageEnCours = false;
+  let pauseEnCours = false;
+  let timerRepli = null;
+  let timerA11yPolite = null;
+  let timerA11yAlerte = null;
+  let timerCopiePref = null;
 
-  // Éléments de transcription en direct dans le corps du mail (gemini-3.5-transcribe-live)
+  // Éléments de transcription en direct dans le corps du mail (gemini-transcribe-live-1)
   let conteneurTexteLiveEl = null;
   let spanValideLiveEl = null;
   let spanInterimLiveEl = null;
   let prefixeEspaceLive = "";
+  // Retouche vocale sur sélection (Option C : sourceText Google Gemini uniquement)
+  let rangeSelectionRetouche = null;
+  let estModeRetoucheActif = false;
 
   // Références DOM à l'intérieur du Shadow Root
   let hoteShadow = null;
@@ -68,15 +81,60 @@ const DEBUG = false;
   let statutCourtEl = null;
   let btnPause = null;
   let btnAnnuler = null;
+  let vueNoticeRaccourciMac = null;
+  let btnAcquitterNoticeMacEl = null;
 
   /**
-   * Vocalise un message d'état accessible pour les lecteurs d'écran (B3).
-   * @param {string} message
+   * Annule tout repli différé en attente (M-21).
    */
-  function annoncerA11y(message) {
-    if (!zoneStatutA11y || !message) return;
+  function annulerTimerRepli() {
+    if (timerRepli) {
+      clearTimeout(timerRepli);
+      timerRepli = null;
+    }
+  }
+
+  /**
+   * Planifie un repli annulable vers le bouton de veille (M-21).
+   * @param {number} delaiMs
+   */
+  function planifierRepli(delaiMs) {
+    annulerTimerRepli();
+    timerRepli = setTimeout(() => {
+      timerRepli = null;
+      replierVersBoutonVeille();
+    }, delaiMs);
+  }
+
+  /**
+   * Vocalise un message d'état accessible pour les lecteurs d'écran (M-09, m-15).
+   * Route les erreurs vers zoneAlerteA11y (role="alert") et les statuts vers zoneStatutA11y (polite).
+   * @param {string} message
+   * @param {boolean} [estErreur=false]
+   */
+  function annoncerA11y(message, estErreur = false) {
+    if (!message) return;
+    if (estErreur) {
+      if (!zoneAlerteA11y) return;
+      if (timerA11yAlerte) {
+        clearTimeout(timerA11yAlerte);
+        timerA11yAlerte = null;
+      }
+      zoneAlerteA11y.textContent = "";
+      timerA11yAlerte = setTimeout(() => {
+        timerA11yAlerte = null;
+        if (zoneAlerteA11y) zoneAlerteA11y.textContent = message;
+      }, 50);
+      return;
+    }
+    if (!zoneStatutA11y) return;
+    if (timerA11yPolite) {
+      clearTimeout(timerA11yPolite);
+      timerA11yPolite = null;
+    }
     zoneStatutA11y.textContent = "";
-    setTimeout(() => {
+    timerA11yPolite = setTimeout(() => {
+      timerA11yPolite = null;
       if (zoneStatutA11y) zoneStatutA11y.textContent = message;
     }, 50);
   }
@@ -125,8 +183,10 @@ const DEBUG = false;
       const sel = window.getSelection();
       if (sel && sel.rangeCount > 0) {
         const range = sel.getRangeAt(0);
-        if (document.body && document.body.contains(range.commonAncestorContainer)) {
+        const conteneur = range.commonAncestorContainer;
+        if (document.body && conteneur && conteneur.isConnected && document.body.contains(conteneur)) {
           dernierRangeCurseur = range.cloneRange();
+          elementCibleActif = conteneur.nodeType === Node.ELEMENT_NODE ? conteneur : conteneur.parentElement;
         }
       }
     } catch {
@@ -139,22 +199,38 @@ const DEBUG = false;
    */
   function restaurerPositionCurseur() {
     try {
-      const editeur = document.querySelector("body[contenteditable='true']") || document.body;
+      const editeur =
+        (elementCibleActif && elementCibleActif.isConnected && document.body && document.body.contains(elementCibleActif)
+          ? (document.querySelector("body[contenteditable='true']") || document.body)
+          : (document.querySelector("body[contenteditable='true']") || document.body));
       if (editeur && typeof editeur.focus === "function") {
         editeur.focus({ preventScroll: true });
       }
       const sel = window.getSelection();
       if (!sel) return;
 
-      if (sel.rangeCount > 0 && document.body && document.body.contains(sel.anchorNode)) {
+      if (
+        sel.rangeCount > 0 &&
+        document.body &&
+        sel.anchorNode &&
+        sel.anchorNode.isConnected &&
+        document.body.contains(sel.anchorNode)
+      ) {
         sauvegarderPositionCurseur();
         return;
       }
 
-      if (dernierRangeCurseur) {
+      // Vérifier la connexion DOM du range sauvegardé avant restauration (M-12)
+      if (
+        dernierRangeCurseur &&
+        dernierRangeCurseur.commonAncestorContainer &&
+        dernierRangeCurseur.commonAncestorContainer.isConnected
+      ) {
         sel.removeAllRanges();
         sel.addRange(dernierRangeCurseur);
       } else if (editeur) {
+        dernierRangeCurseur = null;
+        elementCibleActif = editeur;
         const range = document.createRange();
         range.selectNodeContents(editeur);
         range.collapse(true);
@@ -176,7 +252,12 @@ const DEBUG = false;
     const defaut = { left: 24, right: 24, top: 20, bottom: 40, height: 20 };
     try {
       // Si un flux live est en cours d'écriture, on se cale juste après le span live
-      if (conteneurTexteLiveEl && document.body && document.body.contains(conteneurTexteLiveEl)) {
+      if (
+        conteneurTexteLiveEl &&
+        conteneurTexteLiveEl.isConnected &&
+        document.body &&
+        document.body.contains(conteneurTexteLiveEl)
+      ) {
         const rectsLive = conteneurTexteLiveEl.getClientRects();
         if (rectsLive && rectsLive.length > 0) {
           const dernier = rectsLive[rectsLive.length - 1];
@@ -196,7 +277,11 @@ const DEBUG = false;
       let range = null;
       if (sel && sel.rangeCount > 0) {
         range = sel.getRangeAt(0);
-      } else if (dernierRangeCurseur) {
+      } else if (
+        dernierRangeCurseur &&
+        dernierRangeCurseur.commonAncestorContainer &&
+        dernierRangeCurseur.commonAncestorContainer.isConnected
+      ) {
         range = dernierRangeCurseur;
       }
       if (!range) return defaut;
@@ -260,8 +345,8 @@ const DEBUG = false;
 
     const rectCurseur = obtenirRectangleCurseur();
     const rectWidget = conteneurFlottant.getBoundingClientRect();
-    const largeurW = rectWidget.width || (estEnVeille ? 14 : 210);
-    const hauteurW = rectWidget.height || (estEnVeille ? 14 : 38);
+    const largeurW = rectWidget.width || (estEnVeille ? 20 : 210);
+    const hauteurW = rectWidget.height || (estEnVeille ? 20 : 38);
 
     const largeurFenetre = window.innerWidth || document.documentElement.clientWidth || 800;
     const hauteurFenetre = window.innerHeight || document.documentElement.clientHeight || 600;
@@ -271,8 +356,8 @@ const DEBUG = false;
     let haut = 0;
 
     if (estEnVeille) {
-      // 💧 Goutte Vocale (14 px) : suspendue 2 px sous le curseur, alignée sur le trait vertical
-      gauche = refX - 2;
+      // Goutte Vocale (20 px) : suspendue 2 px sous le curseur, alignée sur le trait vertical
+      gauche = refX - 4;
       haut = rectCurseur.bottom + 2;
 
       // Si débordement en bas de fenêtre, bascule au-dessus de la ligne
@@ -318,18 +403,57 @@ const DEBUG = false;
 
     racineShadow = hoteShadow.attachShadow({ mode: "closed" });
 
-    // Règle anti-vol de focus Linux GTK : toute tentative d'amener le focus dans le Shadow DOM est renvoyée à l'éditeur
-    racineShadow.addEventListener("focusin", () => {
-      if (document.body && typeof document.body.focus === "function") {
-        document.body.focus();
-      }
-    });
-
     const styleEl = document.createElement("style");
     styleEl.textContent = `
       :host {
         all: initial;
         pointer-events: none !important;
+        /* Tokens de marque unifiés — Thème clair (WCAG 2.1 AA / 1.4.11) */
+        --mvs-brand: #b44304;
+        --mvs-brand-hover: #9a3412;
+        --mvs-brand-fg: #ffffff;
+        --mvs-pause: #b45309;
+        --mvs-success: #047857;
+        --mvs-error: #b91c1c;
+        --mvs-surface: rgba(255, 255, 255, 0.94);
+        --mvs-surface-opaque: #ffffff;
+        --mvs-text: #0f172a;
+        --mvs-text-muted: #334155;
+        --mvs-border: #64748b;
+        --mvs-idle-border: #7c2d12;
+        --mvs-shadow: 0 8px 24px rgba(15, 23, 42, 0.18),
+                      0 0 0 1px rgba(15, 23, 42, 0.06) inset;
+        --mvs-warning-text: #b45309;
+        --mvs-error-text: #b91c1c;
+        --mvs-mini-bg: rgba(15, 23, 42, 0.08);
+        --mvs-mini-bg-hover: rgba(15, 23, 42, 0.16);
+        --mvs-mini-fg: #0f172a;
+        --mvs-wave-thinking: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :host {
+          /* Tokens de marque unifiés — Thème sombre (WCAG 2.1 AA / 1.4.11) */
+          --mvs-brand: #f97316;
+          --mvs-brand-hover: #fb923c;
+          --mvs-brand-fg: #0f172a;
+          --mvs-pause: #b45309;
+          --mvs-success: #047857;
+          --mvs-error: #b91c1c;
+          --mvs-surface: rgba(15, 23, 42, 0.92);
+          --mvs-surface-opaque: #0f172a;
+          --mvs-text: #f8fafc;
+          --mvs-text-muted: #cbd5e1;
+          --mvs-border: rgba(249, 115, 22, 0.55);
+          --mvs-idle-border: #fb923c;
+          --mvs-shadow: 0 8px 24px rgba(2, 6, 23, 0.50),
+                        0 0 0 1px rgba(255, 255, 255, 0.08) inset;
+          --mvs-warning-text: #fbbf24;
+          --mvs-error-text: #fca5a5;
+          --mvs-mini-bg: rgba(255, 255, 255, 0.12);
+          --mvs-mini-bg-hover: rgba(255, 255, 255, 0.22);
+          --mvs-mini-fg: #f8fafc;
+          --mvs-wave-thinking: #0f172a;
+        }
       }
       .mvs-floating-root {
         position: fixed;
@@ -338,7 +462,7 @@ const DEBUG = false;
         z-index: 2147483647;
         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         font-size: 12px;
-        color: #f8fafc;
+        color: var(--mvs-text);
         user-select: none;
         -webkit-user-select: none;
         pointer-events: none !important;
@@ -357,15 +481,14 @@ const DEBUG = false;
         gap: 6px;
         padding: 4px 8px 4px 4px;
         border-radius: 999px;
-        background: rgba(15, 23, 42, 0.90);
-        backdrop-filter: blur(14px);
-        -webkit-backdrop-filter: blur(14px);
-        border: 1px solid rgba(148, 163, 184, 0.28);
-        box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45),
-                    0 0 0 1px rgba(255, 255, 255, 0.06) inset;
-        transition: padding 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+        background: var(--mvs-surface);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid var(--mvs-border);
+        box-shadow: var(--mvs-shadow);
+        transition: padding 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
       }
-      /* En veille permanente à côté du curseur : uniquement le petit bouton rond discret */
+      /* En veille permanente à côté du curseur : uniquement la Goutte Vocale */
       .mvs-pill.mvs-pill-idle {
         padding: 0;
         gap: 0;
@@ -379,7 +502,7 @@ const DEBUG = false;
       .mvs-pill.mvs-hidden {
         display: none !important;
       }
-      /* ── Le Petit Bouton Rond avec les 5 Ondes Vocales Blanches (ou Icône Micro en Veille) ── */
+      /* ── Le Bouton Rond avec les 5 Ondes Vocales Blanches (ou Icône Micro en Veille) ── */
       .mvs-red-wave-btn {
         position: relative;
         width: 30px;
@@ -392,51 +515,47 @@ const DEBUG = false;
         align-items: center;
         justify-content: center;
         gap: 2.3px;
-        background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
-        box-shadow: 0 2px 10px rgba(239, 68, 68, 0.55);
+        background: var(--mvs-error);
+        box-shadow: 0 2px 10px rgba(185, 28, 28, 0.45);
         transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1),
-                    opacity 0.20s ease,
-                    background 0.2s ease,
-                    box-shadow 0.2s ease,
+                    opacity 0.18s ease,
+                    background-color 0.18s ease,
+                    box-shadow 0.18s ease,
                     width 0.18s ease,
                     height 0.18s ease;
         flex-shrink: 0;
       }
-      /* En état de veille permanente sous le curseur : Goutte Vocale (14x14 px) avec liseré de marque (M11) */
+      /* En état de veille permanente sous le curseur : Goutte Vocale 20 px dans hitbox 32x32 px (M-04) */
       .mvs-red-wave-btn.state-idle {
-        width: 14px;
-        height: 14px;
-        opacity: 0.90;
-        background: linear-gradient(135deg, #f97316 0%, #ea6512 100%);
-        border: 1.5px solid #85270b;
-        box-shadow: 0 2px 6px rgba(133, 39, 11, 0.40);
+        width: 20px;
+        height: 20px;
+        opacity: 0.92;
+        background: var(--mvs-brand);
+        border: 1.5px solid var(--mvs-idle-border);
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.25);
       }
-      /* Hitbox magnétique invisible de 28x28 px pour un clic sans effort (Loi de Fitts) */
+      /* Hitbox tactile invisible de 32x32 px (20 + 2*6) */
       .mvs-red-wave-btn.state-idle::before {
         content: "";
         position: absolute;
-        top: -7px;
-        left: -7px;
-        right: -7px;
-        bottom: -7px;
+        inset: -6px;
         border-radius: 50%;
         background: transparent;
       }
-      /* Micro-zoom au survol (20x20 px) avec halo lumineux */
-      .mvs-red-wave-btn.state-idle:hover {
-        width: 20px;
-        height: 20px;
+      /* Micro-zoom au survol ou au focus clavier (22x22 px) */
+      .mvs-red-wave-btn.state-idle:hover,
+      .mvs-red-wave-btn.state-idle:focus-visible {
+        width: 22px;
+        height: 22px;
         opacity: 1;
-        box-shadow: 0 0 12px rgba(249, 115, 22, 0.70), 0 2px 8px rgba(239, 68, 68, 0.50);
+        background: var(--mvs-brand-hover);
+        box-shadow: 0 0 10px rgba(180, 67, 4, 0.45), 0 2px 8px rgba(15, 23, 42, 0.28);
       }
-      /* Ghost Mode : atténuation discrète pendant la frappe active au clavier */
+      /* Ghost Mode (M-04) : masqué et non focusable uniquement pendant la frappe active */
       .mvs-floating-root.is-typing .mvs-red-wave-btn.state-idle {
-        opacity: 0.20;
-        transform: scale(0.90);
-      }
-      .mvs-floating-root.is-typing .mvs-red-wave-btn.state-idle:hover {
-        opacity: 1 !important;
-        transform: scale(1.05) !important;
+        opacity: 0;
+        pointer-events: none !important;
+        transform: scale(0.85);
       }
       .mvs-red-wave-btn:hover {
         transform: scale(1.06);
@@ -444,42 +563,53 @@ const DEBUG = false;
       .mvs-red-wave-btn:active {
         transform: scale(0.94);
       }
-      /* État En Pause : Ambre chaleureux */
-      .mvs-red-wave-btn.state-paused {
-        background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-        box-shadow: 0 2px 10px rgba(245, 158, 11, 0.45);
+      /* État En Pause : Ambre contrasté */
+      .mvs-red-wave-btn.state-paused,
+      .mvs-red-wave-btn.state-notice {
+        background: var(--mvs-pause);
+        box-shadow: 0 2px 10px rgba(180, 83, 9, 0.40);
       }
-      /* État Réflexion IA : Violet-Indigo Magique */
+      /* État Erreur : Rouge contrasté */
+      .mvs-red-wave-btn.state-error {
+        background: var(--mvs-error);
+        box-shadow: 0 2px 10px rgba(185, 28, 28, 0.45);
+      }
+      /* État Réflexion IA : Orange de marque cohérent (zéro violet, M-02) */
       .mvs-red-wave-btn.state-thinking {
-        background: linear-gradient(135deg, #6366f1 0%, #8b5cf6 100%);
-        box-shadow: 0 2px 12px rgba(99, 102, 241, 0.65);
+        background: var(--mvs-brand);
+        box-shadow: 0 2px 10px rgba(180, 67, 4, 0.45);
         cursor: wait;
       }
-      /* État Succès : Émeraude */
+      .mvs-red-wave-btn.state-thinking .mvs-wave-bar {
+        background: var(--mvs-wave-thinking);
+      }
+      /* État Succès : Émeraude contrasté */
       .mvs-red-wave-btn.state-done {
-        background: linear-gradient(135deg, #10b981 0%, #059669 100%);
-        box-shadow: 0 2px 10px rgba(16, 185, 129, 0.5);
+        background: var(--mvs-success);
+        box-shadow: 0 2px 10px rgba(4, 120, 87, 0.45);
       }
       /* Icône SVG miniature du microphone en veille */
       .mvs-idle-mic-icon {
         display: none;
-        width: 8px;
-        height: 8px;
+        width: 12px;
+        height: 12px;
         pointer-events: none;
+        stroke: var(--mvs-brand-fg);
         transition: width 0.15s ease, height 0.15s ease;
       }
       .mvs-red-wave-btn.state-idle .mvs-idle-mic-icon {
         display: block;
       }
-      .mvs-red-wave-btn.state-idle:hover .mvs-idle-mic-icon {
-        width: 10px;
-        height: 10px;
+      .mvs-red-wave-btn.state-idle:hover .mvs-idle-mic-icon,
+      .mvs-red-wave-btn.state-idle:focus-visible .mvs-idle-mic-icon {
+        width: 13px;
+        height: 13px;
       }
       /* Masquer les 5 barres d'ondes en veille */
       .mvs-red-wave-btn.state-idle .mvs-wave-bar {
         display: none !important;
       }
-      /* Les 5 barres verticales blanches à l'intérieur du bouton (GPU scaleY - P2.1) */
+      /* Les 5 barres verticales blanches à l'intérieur du bouton (GPU scaleY) */
       .mvs-wave-bar {
         width: 2.4px;
         height: 18px;
@@ -496,57 +626,59 @@ const DEBUG = false;
         font-variant-numeric: tabular-nums;
         font-weight: 600;
         font-size: 11.5px;
-        color: #e2e8f0;
+        color: var(--mvs-text);
         padding: 0 3px;
         white-space: nowrap;
       }
       .mvs-timer.is-warning {
-        color: #fbbf24;
+        color: var(--mvs-warning-text);
       }
       .mvs-status-short {
         font-size: 11.5px;
         font-weight: 500;
-        color: #cbd5e1;
-        max-width: 210px;
+        color: var(--mvs-text-muted);
+        max-width: 220px;
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
       }
       .mvs-status-short.is-error {
-        color: #fda4af;
+        color: var(--mvs-error-text);
+        font-weight: 600;
       }
-      /* ── Petits boutons icônes (Pause ⏸, Annuler ✕) ── */
+      /* ── Petits boutons icônes (Pause, Annuler) ── */
       .mvs-mini-btn {
         width: 24px;
         height: 24px;
         border-radius: 50%;
-        border: none;
-        background: rgba(255, 255, 255, 0.08);
-        color: #cbd5e1;
+        border: 1px solid transparent;
+        background: var(--mvs-mini-bg);
+        color: var(--mvs-mini-fg);
         font-size: 11px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
         cursor: pointer;
         padding: 0;
-        transition: background 0.15s ease, color 0.15s ease;
+        transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
       }
       .mvs-mini-btn:hover {
-        background: rgba(255, 255, 255, 0.18);
-        color: #ffffff;
+        background: var(--mvs-mini-bg-hover);
       }
       /* ── Carte d'accueil Onboarding / Aide Préférence Micro ── */
       .mvs-onboarding-card {
         display: flex;
         flex-direction: column;
         gap: 8px;
-        max-width: 295px;
+        max-width: 300px;
         padding: 10px 12px;
         border-radius: 14px;
-        background: rgba(15, 23, 42, 0.95);
-        backdrop-filter: blur(14px);
-        border: 1px solid rgba(249, 115, 22, 0.45);
-        box-shadow: 0 10px 28px rgba(2, 6, 23, 0.55);
+        background: var(--mvs-surface);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid var(--mvs-border);
+        box-shadow: var(--mvs-shadow);
+        transition: opacity 0.18s ease, transform 0.18s ease;
       }
       .mvs-onboarding-card.mvs-hidden {
         display: none !important;
@@ -555,7 +687,7 @@ const DEBUG = false;
         margin: 0;
         font-size: 11.5px;
         line-height: 1.42;
-        color: #e2e8f0;
+        color: var(--mvs-text);
       }
       .mvs-onboarding-actions {
         display: flex;
@@ -568,22 +700,68 @@ const DEBUG = false;
         height: 28px;
         border-radius: 8px;
         border: none;
-        background: linear-gradient(135deg, #f97316 0%, #ea580c 100%);
-        color: #ffffff;
+        background: var(--mvs-brand);
+        color: var(--mvs-brand-fg);
         font-size: 11.5px;
         font-weight: 600;
         cursor: pointer;
         padding: 0 10px;
+        transition: background-color 0.15s ease;
+      }
+      .mvs-onboarding-btn:hover {
+        background: var(--mvs-brand-hover);
+      }
+      /* ── Notice ponctuelle de changement de raccourci macOS ── */
+      .mvs-update-notice {
+        position: fixed;
+        right: 16px;
+        bottom: 16px;
+        z-index: 2147483646;
+        pointer-events: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        max-width: 320px;
+        padding: 10px 12px;
+        border-radius: 14px;
+        background: var(--mvs-surface);
+        backdrop-filter: blur(12px);
+        -webkit-backdrop-filter: blur(12px);
+        border: 1px solid var(--mvs-border);
+        box-shadow: var(--mvs-shadow);
+        transition: opacity 0.18s ease, transform 0.18s ease;
+      }
+      .mvs-update-notice.mvs-hidden {
+        display: none !important;
+      }
+      /* Fallbacks glassmorphism (M-05) */
+      @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+        .mvs-pill:not(.mvs-pill-idle),
+        .mvs-onboarding-card,
+        .mvs-update-notice {
+          background: var(--mvs-surface-opaque);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
+      }
+      @media (prefers-reduced-transparency: reduce) {
+        .mvs-pill:not(.mvs-pill-idle),
+        .mvs-onboarding-card,
+        .mvs-update-notice {
+          background: var(--mvs-surface-opaque);
+          backdrop-filter: none;
+          -webkit-backdrop-filter: none;
+        }
       }
       /* Visibilité du focus clavier WCAG 2.1 AA */
       button:focus-visible,
       .mvs-red-wave-btn:focus-visible,
       .mvs-mini-btn:focus-visible,
       .mvs-onboarding-btn:focus-visible {
-        outline: 2px solid #ea6512 !important;
+        outline: 2px solid var(--mvs-brand) !important;
         outline-offset: 2px !important;
       }
-      /* Masquage visuel accessible aux lecteurs d'écran (B3) */
+      /* Masquage visuel accessible aux lecteurs d'écran */
       .mvs-sr-only {
         position: absolute;
         width: 1px;
@@ -595,12 +773,17 @@ const DEBUG = false;
         white-space: nowrap;
         border: 0;
       }
-      /* Respect de prefers-reduced-motion (M13) */
+      /* Respect de prefers-reduced-motion sur toutes les surfaces flottantes (M-03) */
       @media (prefers-reduced-motion: reduce) {
         .mvs-floating-root,
+        .mvs-pill,
+        .mvs-onboarding-card,
+        .mvs-update-notice,
         .mvs-wave-bar,
         .mvs-red-wave-btn,
-        .mvs-mini-btn {
+        .mvs-mini-btn,
+        .mvs-onboarding-btn,
+        .mvs-idle-mic-icon {
           transition: none !important;
           animation: none !important;
         }
@@ -632,16 +815,19 @@ const DEBUG = false;
     conteneurFlottant.addEventListener("mouseenter", () => {
       reinitialiserAttenuatonFrappe();
     });
+    conteneurFlottant.addEventListener("focusin", () => {
+      reinitialiserAttenuatonFrappe();
+    });
 
     // ── 1. Capsule flottante (Veille compacte ou Enregistrement déployé) ──────
     vueCapsule = document.createElement("div");
     vueCapsule.className = caretGemEnabled ? "mvs-pill mvs-pill-idle" : "mvs-pill mvs-pill-idle mvs-hidden";
 
-    // Bouton principal rond avec micro SVG en veille et 5 barres verticales blanches en enregistrement
+    // Bouton principal rond avec micro SVG en veille et 5 barres verticales blanches en enregistrement (F-04 : tabindex="0")
     btnOndeRouge = document.createElement("button");
     btnOndeRouge.type = "button";
-    btnOndeRouge.tabIndex = -1;
-    btnOndeRouge.setAttribute("tabindex", "-1");
+    btnOndeRouge.tabIndex = 0;
+    btnOndeRouge.setAttribute("tabindex", "0");
     btnOndeRouge.className = "mvs-red-wave-btn state-idle";
     btnOndeRouge.setAttribute("title", t("composeActionTitle"));
     btnOndeRouge.setAttribute("aria-label", t("composeActionLabel"));
@@ -652,10 +838,11 @@ const DEBUG = false;
     svgMic.setAttribute("class", "mvs-idle-mic-icon");
     svgMic.setAttribute("viewBox", "0 0 24 24");
     svgMic.setAttribute("fill", "none");
-    svgMic.setAttribute("stroke", "#ffffff");
-    svgMic.setAttribute("stroke-width", "2.8");
+    svgMic.setAttribute("stroke", "currentColor");
+    svgMic.setAttribute("stroke-width", "2.6");
     svgMic.setAttribute("stroke-linecap", "round");
     svgMic.setAttribute("stroke-linejoin", "round");
+    svgMic.setAttribute("aria-hidden", "true");
 
     const pathCapsule = document.createElementNS(nsSvg, "path");
     pathCapsule.setAttribute("d", "M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z");
@@ -679,6 +866,7 @@ const DEBUG = false;
     for (let i = 0; i < 5; i++) {
       const barre = document.createElement("span");
       barre.className = "mvs-wave-bar";
+      barre.setAttribute("aria-hidden", "true");
       barre.style.transform = `scaleY(${hauteursRepos[i]})`;
       btnOndeRouge.appendChild(barre);
       barresBlanchesEls.push(barre);
@@ -706,11 +894,11 @@ const DEBUG = false;
     statutCourtEl.className = "mvs-status-short";
     statutCourtEl.style.display = "none";
 
-    // Bouton Pause / Reprise (⏸ / ▶)
+    // Bouton Pause / Reprise (⏸ / ▶) — accessible clavier (F-04)
     btnPause = document.createElement("button");
     btnPause.type = "button";
-    btnPause.tabIndex = -1;
-    btnPause.setAttribute("tabindex", "-1");
+    btnPause.tabIndex = 0;
+    btnPause.setAttribute("tabindex", "0");
     btnPause.className = "mvs-mini-btn";
     btnPause.textContent = "⏸";
     btnPause.style.display = "none";
@@ -723,11 +911,11 @@ const DEBUG = false;
       basculerPauseReprise();
     });
 
-    // Bouton Annuler (✕)
+    // Bouton Annuler (✕) — accessible clavier (F-04)
     btnAnnuler = document.createElement("button");
     btnAnnuler.type = "button";
-    btnAnnuler.tabIndex = -1;
-    btnAnnuler.setAttribute("tabindex", "-1");
+    btnAnnuler.tabIndex = 0;
+    btnAnnuler.setAttribute("tabindex", "0");
     btnAnnuler.className = "mvs-mini-btn";
     btnAnnuler.textContent = "✕";
     btnAnnuler.style.display = "none";
@@ -748,6 +936,9 @@ const DEBUG = false;
     // ── 2. Carte d'accueil Onboarding / Aide Préférence Micro ────────────────
     vueOnboarding = document.createElement("div");
     vueOnboarding.className = "mvs-onboarding-card mvs-hidden";
+    vueOnboarding.setAttribute("role", "dialog");
+    vueOnboarding.setAttribute("aria-modal", "false");
+    vueOnboarding.setAttribute("aria-label", t("composeActionLabel"));
 
     txtOnboardingEl = document.createElement("p");
     txtOnboardingEl.className = "mvs-onboarding-text";
@@ -758,8 +949,8 @@ const DEBUG = false;
 
     btnActionOnboardingEl = document.createElement("button");
     btnActionOnboardingEl.type = "button";
-    btnActionOnboardingEl.tabIndex = -1;
-    btnActionOnboardingEl.setAttribute("tabindex", "-1");
+    btnActionOnboardingEl.tabIndex = 0;
+    btnActionOnboardingEl.setAttribute("tabindex", "0");
     btnActionOnboardingEl.className = "mvs-onboarding-btn";
     btnActionOnboardingEl.textContent = t("btnOpenSettings");
     btnActionOnboardingEl.addEventListener("click", async (e) => {
@@ -795,10 +986,12 @@ const DEBUG = false;
           }
         }
         if (copieReussie) {
-          btnActionOnboardingEl.textContent = t("btnCopyMicPrefCopied") || "Copié ✓";
-          setTimeout(() => {
+          btnActionOnboardingEl.textContent = t("btnCopyMicPrefCopied");
+          if (timerCopiePref) clearTimeout(timerCopiePref);
+          timerCopiePref = setTimeout(() => {
+            timerCopiePref = null;
             if (etatCourant === "MIC_PREF_GUIDE") {
-              btnActionOnboardingEl.textContent = t("btnCopyMicPref") || "Copier le nom de la préférence";
+              btnActionOnboardingEl.textContent = t("btnCopyMicPref");
             }
           }, 3000);
         }
@@ -810,8 +1003,8 @@ const DEBUG = false;
 
     const btnFermerOnboarding = document.createElement("button");
     btnFermerOnboarding.type = "button";
-    btnFermerOnboarding.tabIndex = -1;
-    btnFermerOnboarding.setAttribute("tabindex", "-1");
+    btnFermerOnboarding.tabIndex = 0;
+    btnFermerOnboarding.setAttribute("tabindex", "0");
     btnFermerOnboarding.className = "mvs-mini-btn";
     btnFermerOnboarding.textContent = "✕";
     btnFermerOnboarding.setAttribute("aria-label", t("btnCancelLabel"));
@@ -830,8 +1023,57 @@ const DEBUG = false;
     conteneurFlottant.appendChild(vueCapsule);
     conteneurFlottant.appendChild(vueOnboarding);
 
+    // ── 3. Notice ponctuelle de changement de raccourci macOS (hors curseur) ─
+    vueNoticeRaccourciMac = document.createElement("div");
+    vueNoticeRaccourciMac.className = "mvs-update-notice mvs-hidden";
+    vueNoticeRaccourciMac.setAttribute("role", "status");
+    vueNoticeRaccourciMac.setAttribute("aria-live", "polite");
+    vueNoticeRaccourciMac.setAttribute("aria-label", t("composeActionLabel"));
+    vueNoticeRaccourciMac.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+    });
+
+    const txtNoticeMac = document.createElement("p");
+    txtNoticeMac.className = "mvs-onboarding-text";
+    txtNoticeMac.textContent = t("macShortcutUpdateNotice");
+
+    const barreActionsNoticeMac = document.createElement("div");
+    barreActionsNoticeMac.className = "mvs-onboarding-actions";
+
+    btnAcquitterNoticeMacEl = document.createElement("button");
+    btnAcquitterNoticeMacEl.type = "button";
+    btnAcquitterNoticeMacEl.tabIndex = 0;
+    btnAcquitterNoticeMacEl.setAttribute("tabindex", "0");
+    btnAcquitterNoticeMacEl.className = "mvs-onboarding-btn";
+    btnAcquitterNoticeMacEl.textContent = t("btnDismissNotice");
+    btnAcquitterNoticeMacEl.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      acquitterNoticeRaccourciMac();
+    });
+
+    const btnFermerNoticeMac = document.createElement("button");
+    btnFermerNoticeMac.type = "button";
+    btnFermerNoticeMac.tabIndex = 0;
+    btnFermerNoticeMac.setAttribute("tabindex", "0");
+    btnFermerNoticeMac.className = "mvs-mini-btn";
+    btnFermerNoticeMac.textContent = "✕";
+    btnFermerNoticeMac.setAttribute("aria-label", t("btnCancelLabel"));
+    btnFermerNoticeMac.setAttribute("title", t("btnCancelLabel"));
+    btnFermerNoticeMac.addEventListener("click", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      acquitterNoticeRaccourciMac();
+    });
+
+    barreActionsNoticeMac.appendChild(btnAcquitterNoticeMacEl);
+    barreActionsNoticeMac.appendChild(btnFermerNoticeMac);
+    vueNoticeRaccourciMac.appendChild(txtNoticeMac);
+    vueNoticeRaccourciMac.appendChild(barreActionsNoticeMac);
+
     racineShadow.appendChild(styleEl);
     racineShadow.appendChild(conteneurFlottant);
+    racineShadow.appendChild(vueNoticeRaccourciMac);
 
     positionnerPresDuCurseur();
   }
@@ -844,12 +1086,30 @@ const DEBUG = false;
    * Boucle d'animation 60 FPS des 5 barres verticales blanches à l'intérieur du bouton rouge.
    */
   function animerBarresBouton() {
+    // Suspendre la boucle RAF si l'onglet est masqué ou mouvement réduit (M-03, M-25)
     if (
-      etatCourant !== "RECORDING" &&
-      etatCourant !== "PAUSED" &&
-      etatCourant !== "THINKING" &&
-      etatCourant !== "DONE"
+      document.hidden ||
+      (etatCourant !== "RECORDING" &&
+        etatCourant !== "PAUSED" &&
+        etatCourant !== "THINKING" &&
+        etatCourant !== "DONE")
     ) {
+      idBoucleAnimation = null;
+      return;
+    }
+
+    const mouvementReduit =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (mouvementReduit) {
+      const statiques = etatCourant === "PAUSED"
+        ? [0.24, 0.24, 0.24, 0.24, 0.24]
+        : [0.35, 0.55, 0.72, 0.55, 0.35];
+      for (let i = 0; i < 5; i++) {
+        if (barresBlanchesEls[i]) {
+          barresBlanchesEls[i].style.transform = `scaleY(${statiques[i]})`;
+        }
+      }
       idBoucleAnimation = null;
       return;
     }
@@ -898,7 +1158,12 @@ const DEBUG = false;
 
     try {
       // Création du conteneur live lors du tout premier mot reçu
-      if (!conteneurTexteLiveEl || !document.body || !document.body.contains(conteneurTexteLiveEl)) {
+      if (
+        !conteneurTexteLiveEl ||
+        !conteneurTexteLiveEl.isConnected ||
+        !document.body ||
+        !document.body.contains(conteneurTexteLiveEl)
+      ) {
         restaurerPositionCurseur();
         const sel = window.getSelection();
         if (!sel || sel.rangeCount === 0) return;
@@ -921,7 +1186,9 @@ const DEBUG = false;
         conteneurTexteLiveEl.setAttribute("data-mvs-live", "true");
 
         spanValideLiveEl = document.createElement("span");
+        spanValideLiveEl.style.whiteSpace = "pre-wrap";
         spanInterimLiveEl = document.createElement("span");
+        spanInterimLiveEl.style.whiteSpace = "pre-wrap";
         spanInterimLiveEl.style.opacity = "0.62";
         spanInterimLiveEl.style.fontStyle = "italic";
 
@@ -1079,16 +1346,49 @@ const DEBUG = false;
    */
   async function demarrerSessionFlottante() {
     if (demarrageEnCours || etatCourant === "RECORDING" || etatCourant === "STARTING") return;
+    annulerTimerRepli();
     demarrageEnCours = true;
     etatCourant = "STARTING";
 
     try {
+      // Capturer une éventuelle sélection active dans le composeur AVANT toute restauration de curseur (Option C)
+      rangeSelectionRetouche = null;
+      estModeRetoucheActif = false;
+      let texteSelectionSource = "";
+      try {
+        const selInitiale = window.getSelection();
+        if (selInitiale && selInitiale.rangeCount > 0 && !selInitiale.isCollapsed) {
+          const rangeSel = selInitiale.getRangeAt(0);
+          const ancetre = rangeSel.commonAncestorContainer;
+          const brutSel = selInitiale.toString();
+          if (
+            document.body &&
+            ancetre &&
+            ancetre.isConnected &&
+            document.body.contains(ancetre) &&
+            brutSel &&
+            brutSel.trim().length > 0
+          ) {
+            rangeSelectionRetouche = rangeSel.cloneRange();
+            texteSelectionSource = brutSel;
+          }
+        }
+      } catch {
+        rangeSelectionRetouche = null;
+        texteSelectionSource = "";
+      }
+
       construireInterfaceShadowDom();
-      restaurerPositionCurseur();
+      if (!rangeSelectionRetouche) {
+        restaurerPositionCurseur();
+      }
       reinitialiserAttenuatonFrappe();
       nettoyerConteneurLiveDOM();
 
       if (conteneurFlottant) conteneurFlottant.classList.remove("mvs-hidden");
+      if (noticeRaccourciMacVisible) {
+        acquitterNoticeRaccourciMac();
+      }
       vueOnboarding.classList.add("mvs-hidden");
       vueCapsule.classList.remove("mvs-hidden", "mvs-pill-idle");
 
@@ -1109,9 +1409,19 @@ const DEBUG = false;
 
       let reponse;
       try {
-        reponse = await api.runtime.sendMessage({ action: "startAudioSession" });
+        const payloadStart = { action: "startAudioSession" };
+        if (texteSelectionSource) {
+          payloadStart.sourceText = texteSelectionSource;
+        }
+        reponse = await api.runtime.sendMessage(payloadStart);
       } catch {
         reponse = { success: false, error: "SERVICE_UNAVAILABLE" };
+      }
+
+      // Garde de concurrence (M-21) : si annulé (Échap / pagehide) pendant l'await, libérer la session distante
+      if (etatCourant !== "STARTING") {
+        api.runtime.sendMessage({ action: "cancelAudioSession" }).catch(() => {});
+        return;
       }
 
       if (reponse && reponse.provider) {
@@ -1126,6 +1436,8 @@ const DEBUG = false;
           vueCapsule.classList.add("mvs-hidden");
           vueOnboarding.classList.remove("mvs-hidden");
           positionnerPresDuCurseur();
+          // Rendre la carte immédiatement exploitable au clavier (F-04)
+          btnActionOnboardingEl.focus({ preventScroll: true });
           annoncerA11y(t("onboardingMessage"), true);
           return;
         }
@@ -1136,6 +1448,8 @@ const DEBUG = false;
           vueCapsule.classList.add("mvs-hidden");
           vueOnboarding.classList.remove("mvs-hidden");
           positionnerPresDuCurseur();
+          // Rendre la carte guide micro immédiatement exploitable au clavier (F-04)
+          btnActionOnboardingEl.focus({ preventScroll: true });
           annoncerA11y(t("micPrefRequiredMessage"), true);
           return;
         }
@@ -1144,7 +1458,17 @@ const DEBUG = false;
       }
 
       etatCourant = "RECORDING";
-      annoncerA11y(t("statusRecording") || "Enregistrement en cours", false);
+      estModeRetoucheActif = Boolean(reponse.editMode && rangeSelectionRetouche);
+      if (estModeRetoucheActif) {
+        const msgRetouche = t("statusEditingSelection");
+        statutCourtEl.style.display = "inline";
+        statutCourtEl.textContent = msgRetouche;
+        statutCourtEl.setAttribute("title", msgRetouche);
+        annoncerA11y(msgRetouche, false);
+      } else {
+        rangeSelectionRetouche = null;
+        annoncerA11y(t("statusRecording"), false);
+      }
       ciblesBarres = [0.25, 0.45, 0.65, 0.45, 0.25];
       demarrerChrono();
       positionnerPresDuCurseur();
@@ -1158,29 +1482,33 @@ const DEBUG = false;
   }
 
   /**
-   * Met en pause ou reprend l'enregistrement (Touche Espace ou bouton ⏸).
+   * Met en pause ou reprend l'enregistrement (Touche Espace ou bouton ⏸) avec anti-réentrance (m-09).
    */
   async function basculerPauseReprise() {
-    if (etatCourant !== "RECORDING" && etatCourant !== "PAUSED") return;
+    if (pauseEnCours || (etatCourant !== "RECORDING" && etatCourant !== "PAUSED")) return;
+    pauseEnCours = true;
     try {
       const rep = await api.runtime.sendMessage({ action: "pauseResumeAudioSession" });
+      if (etatCourant !== "RECORDING" && etatCourant !== "PAUSED") return;
       if (rep && rep.success) {
         if (rep.state === "PAUSED") {
           etatCourant = "PAUSED";
           btnOndeRouge.classList.add("state-paused");
           btnPause.textContent = "▶";
           btnPause.setAttribute("aria-pressed", "true");
-          annoncerA11y(t("statusPaused") || "Enregistrement en pause", false);
+          annoncerA11y(t("statusPaused"), false);
         } else {
           etatCourant = "RECORDING";
           btnOndeRouge.classList.remove("state-paused");
           btnPause.textContent = "⏸";
           btnPause.setAttribute("aria-pressed", "false");
-          annoncerA11y(t("statusRecording") || "Reprise de l'enregistrement", false);
+          annoncerA11y(t("statusRecording"), false);
         }
       }
     } catch {
       /* Ignorer */
+    } finally {
+      pauseEnCours = false;
     }
   }
 
@@ -1190,6 +1518,7 @@ const DEBUG = false;
   async function arreterEtInsererTexte() {
     if (etatCourant !== "RECORDING" && etatCourant !== "PAUSED") return;
 
+    annulerTimerRepli();
     arreterChrono();
     etatCourant = "THINKING";
 
@@ -1206,7 +1535,7 @@ const DEBUG = false;
 
     // Mémorisation du texte en direct déjà présent dans l'éditeur (politique Zero Data Loss)
     const texteLiveAffiche =
-      conteneurTexteLiveEl && conteneurTexteLiveEl.textContent
+      conteneurTexteLiveEl && conteneurTexteLiveEl.isConnected && conteneurTexteLiveEl.textContent
         ? conteneurTexteLiveEl.textContent.trim()
         : "";
 
@@ -1226,33 +1555,41 @@ const DEBUG = false;
       return;
     }
 
-    if (!reponse || !reponse.success || !reponse.text) {
-      // Si la réponse échoue mais que des mots avaient déjà été dictés et affichés en direct,
-      // on CONSERVE et on FIGE ce texte sans jamais le détruire !
+    // Échec explicite : conserver le texte live éventuel (Zero Data Loss) mais NE JAMAIS afficher DONE vert (M-18)
+    if (!reponse || !reponse.success) {
       if (texteLiveAffiche) {
         figerConteneurLiveDOM();
-        etatCourant = "DONE";
-        btnOndeRouge.className = "mvs-red-wave-btn state-done";
-        const msgInsere = t("statusInserted");
-        statutCourtEl.textContent = msgInsere;
-        annoncerA11y(msgInsere, false);
-        positionnerPresDuCurseur();
-
-        setTimeout(() => {
-          replierVersBoutonVeille();
-        }, 450);
-        return;
+      } else {
+        nettoyerConteneurLiveDOM();
       }
-
-      nettoyerConteneurLiveDOM();
       afficherErreurDansCapsule((reponse && reponse.error) || "SERVICE_UNAVAILABLE");
+      return;
+    }
+
+    // Silence HTTP 200 ou filtre RMS ({ success: true, text: "" }) : notice non bloquante (M-19)
+    // Politique Zero Data Loss : en mode retouche, conserver intacte la sélection d'origine
+    if (!reponse.text || !reponse.text.trim()) {
+      nettoyerConteneurLiveDOM();
+      rangeSelectionRetouche = null;
+      estModeRetoucheActif = false;
+      etatCourant = "DONE";
+      btnOndeRouge.className = "mvs-red-wave-btn state-notice";
+      const msgSilence = t("statusNoSpeech");
+      statutCourtEl.textContent = msgSilence;
+      statutCourtEl.classList.remove("is-error");
+      statutCourtEl.setAttribute("title", msgSilence);
+      annoncerA11y(msgSilence, false);
+      positionnerPresDuCurseur();
+      planifierRepli(1200);
       return;
     }
 
     // Si un conteneur live était affiché, on le retire juste avant d'insérer la version finale propre
     nettoyerConteneurLiveDOM();
 
-    const succes = insererTextePropreAuCurseur(reponse.text);
+    const succes = insererTextePropreAuCurseur(reponse.text, estModeRetoucheActif);
+    rangeSelectionRetouche = null;
+    estModeRetoucheActif = false;
     if (!succes) {
       afficherErreurDansCapsule("INSERT_FAILED");
       return;
@@ -1266,38 +1603,66 @@ const DEBUG = false;
     annoncerA11y(msgInsere, false);
     positionnerPresDuCurseur();
 
-    setTimeout(() => {
-      replierVersBoutonVeille();
-    }, 450);
+    planifierRepli(450);
   }
 
   /**
-   * Insère chirurgicalement le texte nettoyé à la position du curseur dans l'éditeur,
-   * en préservant la pile d'annulation native (Ctrl+Z / ⌘Z).
+   * Insère chirurgicalement le texte nettoyé à la position du curseur (ou remplace la sélection
+   * mémorisée en mode retouche vocale), en vérifiant la mutation effective du DOM (M-18).
    * @param {string} textePropre
+   * @param {boolean} [remplacerSelection=false]
    * @returns {boolean}
    */
-  function insererTextePropreAuCurseur(textePropre) {
+  function insererTextePropreAuCurseur(textePropre, remplacerSelection = false) {
     if (!textePropre) return false;
     try {
-      restaurerPositionCurseur();
+      const editeur = document.querySelector("body[contenteditable='true']") || document.body;
+      if (!editeur || !editeur.isConnected) return false;
 
-      let texteAInserer = textePropre;
-      try {
-        const sel = window.getSelection();
-        if (sel && sel.anchorNode && sel.anchorNode.nodeType === Node.TEXT_NODE) {
-          const texteNoeud = sel.anchorNode.nodeValue || "";
-          const charPrecedent = texteNoeud.slice(Math.max(0, sel.anchorOffset - 1), sel.anchorOffset);
-          if (charPrecedent && !/\s/.test(charPrecedent) && !/^[,.;:!?\n]/.test(texteAInserer)) {
-            texteAInserer = " " + texteAInserer;
-          }
+      let selectionAvant = "";
+      if (
+        remplacerSelection &&
+        rangeSelectionRetouche &&
+        rangeSelectionRetouche.commonAncestorContainer &&
+        rangeSelectionRetouche.commonAncestorContainer.isConnected &&
+        editeur.contains(rangeSelectionRetouche.commonAncestorContainer)
+      ) {
+        if (typeof editeur.focus === "function") {
+          editeur.focus({ preventScroll: true });
         }
-      } catch {
-        /* Ignorer */
+        const selRetouche = window.getSelection();
+        if (selRetouche) {
+          selRetouche.removeAllRanges();
+          selRetouche.addRange(rangeSelectionRetouche);
+          selectionAvant = selRetouche.toString();
+        }
+      } else {
+        restaurerPositionCurseur();
       }
 
+      let texteAInserer = textePropre;
+      if (!remplacerSelection) {
+        try {
+          const sel = window.getSelection();
+          if (sel && sel.anchorNode && sel.anchorNode.nodeType === Node.TEXT_NODE) {
+            const texteNoeud = sel.anchorNode.nodeValue || "";
+            const charPrecedent = texteNoeud.slice(Math.max(0, sel.anchorOffset - 1), sel.anchorOffset);
+            if (charPrecedent && !/\s/.test(charPrecedent) && !/^[,.;:!?\n]/.test(texteAInserer)) {
+              texteAInserer = " " + texteAInserer;
+            }
+          }
+        } catch {
+          /* Ignorer */
+        }
+      }
+
+      const texteAvant = editeur.textContent || "";
       const succesExec = document.execCommand("insertText", false, texteAInserer);
-      if (!succesExec) {
+      const texteInchangeVolontaire =
+        remplacerSelection && texteAInserer.trim() === selectionAvant.trim();
+      let mute = succesExec && ((editeur.textContent || "") !== texteAvant || texteInchangeVolontaire);
+
+      if (!mute) {
         const sel = window.getSelection();
         if (sel && sel.rangeCount > 0) {
           const range = sel.getRangeAt(0);
@@ -1318,7 +1683,12 @@ const DEBUG = false;
           range.collapse(false);
           sel.removeAllRanges();
           sel.addRange(range);
+          mute = (editeur.textContent || "") !== texteAvant;
         }
+      }
+
+      if (!mute) {
+        return false;
       }
 
       sauvegarderPositionCurseur();
@@ -1334,6 +1704,7 @@ const DEBUG = false;
    * @param {string} codeErreur
    */
   function afficherErreurDansCapsule(codeErreur) {
+    annulerTimerRepli();
     arreterChrono();
     etatCourant = "ERROR";
 
@@ -1347,7 +1718,8 @@ const DEBUG = false;
       TIMEOUT: "errorTimeout",
       NETWORK: "errorNetwork",
       PERMISSION_REQUIRED: "statusPermissionRequired",
-      INSERT_FAILED: "errorInsertFailed"
+      INSERT_FAILED: "errorInsertFailed",
+      SELECTION_TOO_LONG: "errorSelectionTooLong"
     };
 
     const cle = correspondances[codeErreur] || "errorServiceUnavailable";
@@ -1355,7 +1727,7 @@ const DEBUG = false;
 
     vueOnboarding.classList.add("mvs-hidden");
     vueCapsule.classList.remove("mvs-hidden", "mvs-pill-idle");
-    btnOndeRouge.className = "mvs-red-wave-btn state-paused";
+    btnOndeRouge.className = "mvs-red-wave-btn state-error";
     timerEl.style.display = "none";
     btnPause.style.display = "none";
     btnAnnuler.style.display = "inline-flex";
@@ -1368,20 +1740,31 @@ const DEBUG = false;
   }
 
   /**
-   * Annule immédiatement l'enregistrement en cours et replie la pilule en petit bouton de veille.
+   * Annule immédiatement l'enregistrement en cours, purge la sauvegarde audio et replie la pilule.
    */
   function annulerSessionEtReplier() {
+    annulerTimerRepli();
     arreterChrono();
     nettoyerConteneurLiveDOM();
+    rangeSelectionRetouche = null;
+    estModeRetoucheActif = false;
     api.runtime.sendMessage({ action: "cancelAudioSession" }).catch(() => {});
+    api.runtime.sendMessage({ action: "clearLastAudio" }).catch(() => {});
     replierVersBoutonVeille();
   }
 
   /**
-   * Replie la pilule vers l'état de veille permanent (petit bouton rond discret à 10 px du curseur).
+   * Replie la pilule vers l'état de veille permanent et restaure le focus sur le corps du mail (F-04).
    */
   function replierVersBoutonVeille() {
+    annulerTimerRepli();
     arreterChrono();
+    rangeSelectionRetouche = null;
+    estModeRetoucheActif = false;
+    if (timerCopiePref) {
+      clearTimeout(timerCopiePref);
+      timerCopiePref = null;
+    }
     reinitialiserAttenuatonFrappe();
     etatCourant = "IDLE_FLOATING";
 
@@ -1418,11 +1801,12 @@ const DEBUG = false;
     if (btnOndeRouge) {
       btnOndeRouge.className = "mvs-red-wave-btn state-idle";
       btnOndeRouge.setAttribute("title", t("composeActionTitle"));
-      btnOndeRouge.setAttribute("aria-label", t("composeActionTitle"));
+      btnOndeRouge.setAttribute("aria-label", t("composeActionLabel"));
     }
     if (timerEl) timerEl.style.display = "none";
     if (statutCourtEl) {
       statutCourtEl.style.display = "none";
+      statutCourtEl.classList.remove("is-error");
       statutCourtEl.removeAttribute("title");
     }
     if (btnPause) {
@@ -1446,15 +1830,19 @@ const DEBUG = false;
 
   function gererAttenuatonFrappe() {
     if (!conteneurFlottant || etatCourant !== "IDLE_FLOATING" || !caretGemEnabled) return;
+    if (racineShadow && racineShadow.activeElement === btnOndeRouge) return;
     conteneurFlottant.classList.add("is-typing");
+    // Pendant la frappe active uniquement : retirer la Goutte de l'arbre d'accessibilité et du focus (M-04)
+    if (btnOndeRouge) {
+      btnOndeRouge.setAttribute("aria-hidden", "true");
+      btnOndeRouge.tabIndex = -1;
+    }
     if (timerFinFrappe) {
       clearTimeout(timerFinFrappe);
     }
     timerFinFrappe = setTimeout(() => {
-      if (conteneurFlottant) {
-        conteneurFlottant.classList.remove("is-typing");
-      }
       timerFinFrappe = null;
+      reinitialiserAttenuatonFrappe();
     }, 1000);
   }
 
@@ -1465,6 +1853,10 @@ const DEBUG = false;
     }
     if (conteneurFlottant) {
       conteneurFlottant.classList.remove("is-typing");
+    }
+    if (btnOndeRouge) {
+      btnOndeRouge.removeAttribute("aria-hidden");
+      btnOndeRouge.tabIndex = 0;
     }
   }
 
@@ -1524,19 +1916,48 @@ const DEBUG = false;
     true
   );
 
-  // Raccourcis clavier (Alt+Shift+S / ⌘⇧S / Alt+Shift+D, Espace : Pause, Entrée : Insérer, Échap : Annuler)
+  /**
+   * Détecte si l'événement clavier cible un bouton interne de notre Shadow DOM (F-04).
+   * @param {KeyboardEvent} e
+   * @returns {boolean}
+   */
+  function estBoutonInterneShadow(e) {
+    if (!e || typeof e.composedPath !== "function") return false;
+    const chemin = e.composedPath();
+    return chemin.some(
+      (el) =>
+        el === btnOndeRouge ||
+        el === btnPause ||
+        el === btnAnnuler ||
+        el === btnActionOnboardingEl ||
+        el === btnAcquitterNoticeMacEl ||
+        (el && el.tagName === "BUTTON" && el.classList && el.classList.contains("mvs-mini-btn"))
+    );
+  }
+
+  // Raccourcis clavier unifiés respectant shortcutKey (M-08)
+  const estPlateformeMac = /Mac|iPod|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
+
   window.addEventListener(
     "keydown",
     (e) => {
-      // ⚠️ RÈGLE ABSOLUE : Ne JAMAIS intercepter les raccourcis d'envoi Thunderbird (Ctrl+Entrée, Cmd+Entrée, Alt+Entrée) !
+      // Ne jamais intercepter les raccourcis d'envoi Thunderbird (Ctrl+Entrée, Cmd+Entrée, Alt+Entrée)
       if ((e.key === "Enter" || e.code === "Enter") && (e.ctrlKey || e.metaKey || e.altKey)) {
         return;
       }
 
-      const estToucheDeclenchement =
-        e.shiftKey &&
-        (e.altKey || e.metaKey) &&
-        (e.code === "KeyS" || e.key === "s" || e.key === "S" || e.code === "KeyD" || e.key === "d" || e.key === "D");
+      const toucheAttendue = (shortcutKey || "S").toUpperCase();
+      const codeAttendu = `Key${toucheAttendue}`;
+      const matchLettre =
+        e.code === codeAttendu ||
+        (typeof e.key === "string" && e.key.toUpperCase() === toucheAttendue);
+      // Sur macOS, utiliser exclusivement Control+Shift (MacCtrl+Shift) pour ne pas entrer en conflit
+      // avec Option+Shift+S (Σ) ni Command+Shift+S ; sur Windows/Linux, conserver Alt+Shift.
+      const matchModificateurs = estPlateformeMac
+        ? (e.ctrlKey && !e.altKey && !e.metaKey)
+        : (e.altKey && !e.ctrlKey && !e.metaKey);
+
+      const estToucheDeclenchement = e.shiftKey && matchModificateurs && matchLettre;
 
       if (estToucheDeclenchement) {
         e.preventDefault();
@@ -1546,6 +1967,12 @@ const DEBUG = false;
       }
 
       if (etatCourant === "IDLE_FLOATING") {
+        if (e.key === "Escape" && noticeRaccourciMacVisible) {
+          e.preventDefault();
+          e.stopPropagation();
+          acquitterNoticeRaccourciMac();
+          return;
+        }
         if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key && e.key.length === 1) {
           gererAttenuatonFrappe();
         }
@@ -1556,6 +1983,11 @@ const DEBUG = false;
         e.preventDefault();
         e.stopPropagation();
         annulerSessionEtReplier();
+        return;
+      }
+
+      // Laisser les boutons internes du Shadow DOM traiter nativement Enter et Space (F-04)
+      if (estBoutonInterneShadow(e)) {
         return;
       }
 
@@ -1586,6 +2018,11 @@ const DEBUG = false;
    * Bascule l'état du widget (Démarre l'enregistrement si en veille, Arrête et Insère si en cours).
    */
   function basculerActivationWidget() {
+    const maintenant = Date.now();
+    if (maintenant - horodatageDerniereBascule < DELAI_ANTIREBOND_BASCULE_MS) {
+      return;
+    }
+    horodatageDerniereBascule = maintenant;
     if (
       etatCourant === "IDLE_FLOATING" ||
       etatCourant === "ERROR" ||
@@ -1637,13 +2074,52 @@ const DEBUG = false;
   }
 
   /**
-   * Charge la préférence caretGemEnabled depuis browser.storage.local et ajuste la visibilité.
+   * Affiche la notice ponctuelle de changement de raccourci macOS sans voler le focus.
+   */
+  function afficherNoticeRaccourciMac() {
+    if (!estPlateformeMac || !vueNoticeRaccourciMac) return;
+    noticeRaccourciMacVisible = true;
+    vueNoticeRaccourciMac.classList.remove("mvs-hidden");
+  }
+
+  /**
+   * Masque la notice ponctuelle de changement de raccourci macOS.
+   */
+  function masquerNoticeRaccourciMac() {
+    noticeRaccourciMacVisible = false;
+    if (vueNoticeRaccourciMac) {
+      vueNoticeRaccourciMac.classList.add("mvs-hidden");
+    }
+  }
+
+  /**
+   * Acquitte définitivement la notice ponctuelle de changement de raccourci macOS.
+   */
+  function acquitterNoticeRaccourciMac() {
+    masquerNoticeRaccourciMac();
+    if (api && api.storage && api.storage.local) {
+      api.storage.local.set({ macShortcutNoticePending: false }).catch(() => {});
+    }
+  }
+
+  /**
+   * Charge les préférences (caretGemEnabled, shortcutKey, macShortcutNoticePending) depuis browser.storage.local.
    */
   async function chargerPreferencesErgonomie() {
     try {
       if (api && api.storage && api.storage.local) {
-        const res = await api.storage.local.get("caretGemEnabled");
+        const res = await api.storage.local.get([
+          "caretGemEnabled",
+          "shortcutKey",
+          "macShortcutNoticePending"
+        ]);
         caretGemEnabled = Boolean(res && res.caretGemEnabled);
+        if (res && typeof res.shortcutKey === "string" && /^[a-zA-Z]$/.test(res.shortcutKey.trim())) {
+          shortcutKey = res.shortcutKey.trim().toUpperCase();
+        }
+        if (estPlateformeMac && Boolean(res && res.macShortcutNoticePending)) {
+          afficherNoticeRaccourciMac();
+        }
       }
     } catch {
       caretGemEnabled = false;
@@ -1669,15 +2145,42 @@ const DEBUG = false;
     }
   }
 
-  // Écoute en direct des changements dans browser.storage.local
+  // Écoute en direct des changements dans browser.storage.local (M-08)
   if (api && api.storage && api.storage.onChanged) {
     api.storage.onChanged.addListener((changes, area) => {
-      if (area === "local" && changes && "caretGemEnabled" in changes) {
+      if (area !== "local" || !changes) return;
+      if ("caretGemEnabled" in changes) {
         caretGemEnabled = Boolean(changes.caretGemEnabled.newValue);
         appliquerVisibiliteGoutte();
       }
+      if ("shortcutKey" in changes) {
+        const nv = changes.shortcutKey.newValue;
+        shortcutKey = typeof nv === "string" && /^[a-zA-Z]$/.test(nv.trim()) ? nv.trim().toUpperCase() : "S";
+      }
+      if ("macShortcutNoticePending" in changes) {
+        if (estPlateformeMac && Boolean(changes.macShortcutNoticePending.newValue)) {
+          afficherNoticeRaccourciMac();
+        } else {
+          masquerNoticeRaccourciMac();
+        }
+      }
     });
   }
+
+  // Arrêter/reprendre la boucle d'animation selon la visibilité de la fenêtre (M-25)
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      if (idBoucleAnimation) {
+        cancelAnimationFrame(idBoucleAnimation);
+        idBoucleAnimation = null;
+      }
+    } else if (
+      !idBoucleAnimation &&
+      (etatCourant === "RECORDING" || etatCourant === "PAUSED" || etatCourant === "THINKING" || etatCourant === "DONE")
+    ) {
+      idBoucleAnimation = requestAnimationFrame(animerBarresBouton);
+    }
+  });
 
   // Initialisation du widget flottant dès l'ouverture du mail
   async function initialiserWidget() {
@@ -1691,10 +2194,47 @@ const DEBUG = false;
     initialiserWidget();
   }
 
-  // Libération propre à la fermeture de la fenêtre de rédaction
+  // Libération intégrale des ressources, timers et mémoire audio à la fermeture de la fenêtre (M-12)
   window.addEventListener("pagehide", () => {
-    if (etatCourant === "RECORDING" || etatCourant === "PAUSED") {
+    arreterChrono();
+    annulerTimerRepli();
+    if (timerFinFrappe) {
+      clearTimeout(timerFinFrappe);
+      timerFinFrappe = null;
+    }
+    if (timerA11yPolite) {
+      clearTimeout(timerA11yPolite);
+      timerA11yPolite = null;
+    }
+    if (timerA11yAlerte) {
+      clearTimeout(timerA11yAlerte);
+      timerA11yAlerte = null;
+    }
+    if (timerCopiePref) {
+      clearTimeout(timerCopiePref);
+      timerCopiePref = null;
+    }
+    if (rafPositionnement) {
+      cancelAnimationFrame(rafPositionnement);
+      rafPositionnement = null;
+    }
+    if (idBoucleAnimation) {
+      cancelAnimationFrame(idBoucleAnimation);
+      idBoucleAnimation = null;
+    }
+    nettoyerConteneurLiveDOM();
+    if (
+      etatCourant === "STARTING" ||
+      etatCourant === "RECORDING" ||
+      etatCourant === "PAUSED" ||
+      etatCourant === "THINKING"
+    ) {
       api.runtime.sendMessage({ action: "cancelAudioSession" }).catch(() => {});
     }
+    api.runtime.sendMessage({ action: "clearLastAudio" }).catch(() => {});
+    dernierRangeCurseur = null;
+    rangeSelectionRetouche = null;
+    estModeRetoucheActif = false;
+    elementCibleActif = null;
   });
 })();
